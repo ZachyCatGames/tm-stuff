@@ -16,7 +16,6 @@
 
   <ItemGroup>
     <PackageReference Include="Grpc.AspNetCore" Version="2.85.0"/>
-    <PackageReference Include="LibUsbDotNet" Version="3.0.224"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -29,6 +28,10 @@
 
   <ItemGroup>
     <Folder Include="CommandShell\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LibUsbDotNet\src\LibUsbDotNet\LibUsbDotNet.csproj" />
   </ItemGroup>
 
 </Project>

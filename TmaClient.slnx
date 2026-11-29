@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="LibUsbDotNet/src/LibUsbDotNet/LibUsbDotNet.csproj" />
   <Project Path="TmDaemon\TmDaemon.csproj" />
   <Project Path="TmGui/TmGui.csproj" />
 </Solution>
