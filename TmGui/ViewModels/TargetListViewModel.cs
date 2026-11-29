@@ -102,7 +102,7 @@ public partial class TargetListViewModel : ViewModelBase
             {
                 /* Update the preexisting target. */
                 var targ = targetMap[ev.Info.SerialNumber];
-                targ.Status = ev.Info.Status;
+                //targ.OnTargetEvent()
             }
             else
             {

@@ -75,6 +75,8 @@ public partial class TargetInfoViewModel : ViewModelBase
      * this instance. */
     public async Task ConnectAsync()
     {
+        Debug.WriteLine("[target] ConnectAsync start");
+        
         string serial = SerialNumber;
         ConnectionList connList = ConnectionList.Get();
         
@@ -84,6 +86,7 @@ public partial class TargetInfoViewModel : ViewModelBase
         /* If this target is already connected (shouldn't be possible?), do nothing. */
         if (connList.IsConnected(serial))
         {
+            Debug.WriteLine("[target] ConnectAsync: Already connected");
             IsConnecting = false;
             return;
         }
@@ -94,20 +97,17 @@ public partial class TargetInfoViewModel : ViewModelBase
         
         /* Update connection result. */
         ConnectResult = result;
-        
-        /* If successful, register the connection. */
-        if (result == TargetResult.Success)
-        {
-            connList.Register(serial, targ);
-            Update(info);
-        }
 
         /* We're done connecting, indicate so. */
         IsConnecting = false;
+        
+        Debug.WriteLine("[target] ConnectAsync end");
     }
 
     public async Task DisconnectAsync()
     {
+        Debug.WriteLine("[target] DisconnectAsync start");
+        
         string serial = SerialNumber;
         ConnectionList connList = ConnectionList.Get();
         
@@ -117,6 +117,7 @@ public partial class TargetInfoViewModel : ViewModelBase
         /* If this target is already disconnected, do nothing. */
         if (!connList.IsConnected(serial))
         {
+            Debug.WriteLine("[target] DisconnectAsync: Not connected");
             IsDisconnecting = false;
             return;
         }
@@ -127,36 +128,46 @@ public partial class TargetInfoViewModel : ViewModelBase
     
         /* Actually disconnect. */
         await targ.DisconnectAsync();
-
+        
         /* We're done disconnecting, indicate so. */
         IsDisconnecting = false;
+        
+        Debug.WriteLine("[target] DisconnectAsync end");
     }
 
     private async Task OnConnectedAsync(TargetInfo info)
     {
+        Debug.WriteLine("[target] OnConnectedAsync start");
+        
         string serial = SerialNumber;
         ConnectionList connList = ConnectionList.Get();
         
         /* Create & register a target proxy object. */
         TargetProxy targ = new(serial);
         connList.Register(serial, targ);
-        Update(info);
         
         /* Construct a user context. */
         var (res, ctx) = await targ.InitializeUserContextAsync(TargetContextFlags.HTCS);
         if (res != TargetResult.Success)
+        {
+            Debug.WriteLine("[target] OnConnectedAsync: User context init failed {0}", res);
             return;
-        
+        }
+
         /* Assign the user context. */
         this.targetCtx = ctx;
 
         /* Start the htcs event loop. */
         this.htcsLoopCts  = new();
         this.htcsLoopTask = this.HtcsEventLoop();
+        
+        Debug.WriteLine("[target] OnConnectedAsync end");
     }
     
     private async Task OnDisconnectedAsync()
     {
+        Debug.WriteLine("[target] OnDisconnectedAsync start");
+        
         string serial = SerialNumber;
         ConnectionList connList = ConnectionList.Get();
         
@@ -173,13 +184,20 @@ public partial class TargetInfoViewModel : ViewModelBase
         
         /* Unregister ourself. */
         connList.Unregister(serial);
+        
+        Debug.WriteLine("[target] OnDisconnectedAsync end");
     }
     
     public async Task OnTargetEvent(TargetEventType type, TargetInfo info)
     {
-        var status = info.Status;
+        Debug.WriteLine("[target] OnTargetEvent: {0} (current = {1})", info.Status, this.Status);
+        
+        TargetStatus status = info.Status;
         if (status == this.Status)
+        {
+            Debug.WriteLine("[target] status unchanged");
             return;
+        }
 
         /* Update our status. */
         this.Update(info);
