@@ -7,6 +7,16 @@ package test.htcs;
 message PortInfo {
   string peerName = 1;
   string portName = 2;
-  uint32 ip = 3;
-  uint32 port = 4;
+  uint32 ip       = 3;
+  uint32 port     = 4;
+}
+
+enum PortEventType {
+  PortEventType_Added   = 0;
+  PortEventType_Removed = 1;
+}
+
+message PortEvent {
+  PortInfo info      = 1;
+  PortEventType type = 2;
 }

@@ -10,6 +10,11 @@ enum TargetResult {
   TargetResult_NotConnected = 2;
   TargetResult_InvalidSize = 3;
   TargetResult_InvalidIndex = 4;
+  TargetResult_OperationCanceled = 5;
+  TargetResult_InProgress = 6;
+  TargetResult_InvalidContextId = 7;
+  TargetResult_NotImplemented = 8;
+  TargetResult_CtxOpNotEnabled = 10;
   
   /* HTCS results. */
   TargetResult_PortNotFound = 1000;
@@ -18,12 +23,16 @@ enum TargetResult {
 enum TargetStatus {
   TargetStatus_Disconnected = 0;
   TargetStatus_Connected = 1;
+  TargetStatus_Unplugged = 2;
+  TargetStatus_Asleep = 3;
+  TargetStatus_MinimalSleep = 4;
 }
 
 enum QueryType {
   QueryType_Disconnected = 0;
   QueryType_Connected = 1;
   QueryType_All = 2;
+  QueryType_Registered = 3;
 }
 
 message TargetInfo {
@@ -31,4 +40,16 @@ message TargetInfo {
   string address = 2;
   string connectionType = 3;
   TargetStatus status = 4;
+  int32 bcidVersion = 5; // TODO: gen2
+}
+
+enum TargetEventType {
+  TargetEventType_Connected = 0;
+  TargetEventType_Disconnected = 1;
+  TargetEventType_Suspending = 2;
+  TargetEventType_Asleep= 3;
+  TargetEventType_MinimalSleep = 4; // idk
+  //TargetEventType_Resumed = 5;
+  
+  TargetEventType_Unknown = 100;
 }

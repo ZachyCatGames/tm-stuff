@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 
 namespace TmGui.Models;
@@ -10,13 +11,55 @@ public class TargetManagerProxy
 {
     private static TargetManagerService.TargetManagerServiceClient client;
 
+    public class UserContext
+    {
+        private TargetManagerService.TargetManagerServiceClient client;
+        private readonly int contextId;
+        private readonly UInt64 flags;
+
+        public bool HasTargetEvent => (flags & ManagerContextFlags.TargetEvent) != 0;
+        public bool HasDiscoverTarget => (flags & ManagerContextFlags.TargetDiscover) != 0;
+        
+        public UserContext(TargetManagerService.TargetManagerServiceClient client, int ctxId, UInt64 flags)
+        {
+            this.client    = client;
+            this.contextId = ctxId;
+            this.flags     = flags;
+        }
+
+        public async Task<GetTargetUpdateReply> GetTargetUpdateAsync()
+        {
+            if (!HasTargetEvent)
+                return new GetTargetUpdateReply() { Result = TargetResult.CtxOpNotEnabled };
+            return await client.GetTargetUpdateAsync(new GetTargetUpdateRequest { ContextId = contextId });
+        }
+
+        public async Task<DiscoverTargetReply> DiscoverTargetAsync()
+        {
+            if (!HasDiscoverTarget)
+                return new DiscoverTargetReply { Result = TargetResult.CtxOpNotEnabled };
+            return await client.DiscoverTargetAsync(new DiscoverTargetRequest { ContextId = contextId });
+        }
+
+        public async Task CloseAsync()
+        {
+            await client.FinalizeUserContextAsync(new FiniManagerClientContextRequest { ContextId = contextId });
+        }
+    }
+    
     public static void Initialize(GrpcChannel channel)
     {
-        client = new  TargetManagerService.TargetManagerServiceClient(channel);
+        client = new TargetManagerService.TargetManagerServiceClient(channel);
     }
     
     public TargetManagerProxy() {}
 
+    public async Task<UserContext> InitializeUserContextAsync(UInt64 flags)
+    {
+        var reply = await client.InitializeUserContextAsync(new InitManagerClientContextRequest { Flags = flags });
+        return new UserContext(client, reply.ContextId, flags);
+    }
+    
     public async Task<(TargetResult, int)> QueryTargetCount(QueryType type)
     {
         var reply = await client.QueryTargetCountAsync(new QueryTargetCountRequest { Type = type });

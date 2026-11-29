@@ -12,10 +12,35 @@ service TargetService {
   rpc Connect (ConnectTargetRequest) returns (ConnectTargetReply);
   rpc Disconnect (DisconnectTargetRequest) returns (DisconnectTargetReply);
 
+  /* Client Context. */
+  rpc InitializeUserContext (InitTargetClientContextRequest) returns (InitTargetClientContextReply);
+  rpc FinalizeUserContext (FiniTargetClientContextRequest) returns (FiniTargetClientContextReply);
+  
   /* HTCS Port Management. */
   rpc QueryHtcsPortByName(QueryHtcsPortByNameRequest) returns (QueryHtcsPortByNameReply);
   rpc QueryHtcsPortCount(QueryHtcsPortCountRequest) returns (QueryHtcsPortCountReply);
   rpc QueryHtcsPortInfos(QueryHtcsPortInfosRequest) returns (QueryHtcsPortInfosReply);
+  rpc GetHtcsPortUpdate(GetHtcsPortUpdateRequest) returns (GetHtcsPortUpdateReply);
+}
+
+message InitTargetClientContextRequest {
+  string serialNumber = 1;
+  uint64 flags = 2;
+}
+
+message InitTargetClientContextReply {
+  TargetResult result = 1;
+  int32 contextId = 2;
+}
+
+message FiniTargetClientContextRequest {
+  string serialNumber = 1;
+  int32 contextId = 2;
+}
+
+message FiniTargetClientContextReply {
+  TargetResult result = 1;
+  int32 contextId = 2;
 }
 
 message ConnectTargetRequest {
@@ -71,3 +96,14 @@ message QueryHtcsPortInfosReply {
   TargetResult result = 1;
   repeated htcs.PortInfo infos = 2;
 }
+
+message GetHtcsPortUpdateRequest {
+  string serialNumber = 1;
+  int32 contextId = 2;
+}
+
+message GetHtcsPortUpdateReply {
+  TargetResult result  = 1;
+  htcs.PortEvent event = 2;
+}
+

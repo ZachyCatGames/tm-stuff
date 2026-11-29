@@ -1,5 +1,8 @@
+using TmGui.htcs;
+
 namespace TmGui.Models;
 
+using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,6 +15,32 @@ public class TargetProxy
 
     private static TargetService.TargetServiceClient client;
 
+    public class UserContext
+    {
+        private readonly TargetService.TargetServiceClient client;
+        private readonly int contextId;
+        private readonly UInt64 flags;
+        private readonly string serialNumber;
+
+        public bool HasHTCSEvent => (flags & TargetContextFlags.HTCS) != 0;
+
+        public UserContext(TargetService.TargetServiceClient client, int contextId, UInt64 flags, string serialNumber)
+        {
+            this.client       = client;
+            this.contextId    = contextId;
+            this.flags        = flags;
+            this.serialNumber = serialNumber;
+        }
+
+        public async Task<(TargetResult, PortEvent?)> GetPortEventAsync()
+        {
+            var reply = await this.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber });
+            if (reply.Result == TargetResult.Success)
+                return (reply.Result, reply.Event);
+            return (reply.Result, null);
+        }
+    }
+    
     public static void Initialize(GrpcChannel channel)
     {
         client = new TargetService.TargetServiceClient(channel);
