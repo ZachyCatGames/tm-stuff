@@ -103,8 +103,7 @@ message GetHtcsPortUpdateRequest {
 }
 
 message GetHtcsPortUpdateReply {
-  TargetResult result = 1;
-  htcs.PortEventType eventType = 2;
-  htcs.PortInfo info = 3;
+  TargetResult result  = 1;
+  htcs.PortEvent event = 2;
 }
 

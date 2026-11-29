@@ -150,9 +150,8 @@ public class TargetServiceImpl : Test.TargetService.TargetServiceBase
         /* Setup our reply. */
         return new GetHtcsPortUpdateReply
         {
-            Result    = result,
-            EventType = info.EventType,
-            Info      = info.PortInfo
+            Result = result,
+            Event  = info
         };
     }
 }

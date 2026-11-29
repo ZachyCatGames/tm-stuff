@@ -185,7 +185,7 @@ public class HtcsSocketManager : IDisposable
         this.targetPorts.Add(port);
             
         /* Send an added event to each port event observer. */
-        this.portEvObservers.ForEach(c => c.OnNext(new PortEvent(port.Info, PortEventType.Added)));
+        this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = port.Info, Type = PortEventType.Added }));
     }
     
     private void RegisterPortSocket(int fd, TargetPort port)
@@ -200,7 +200,7 @@ public class HtcsSocketManager : IDisposable
         this.targetPorts.Remove(port);
             
         /* Send an event to each port even observer. */
-        this.portEvObservers.ForEach(c => c.OnNext(new PortEvent(port.Info, PortEventType.Removed)));
+        this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = port.Info, Type = PortEventType.Added }));
     }
     
     private void CleanupPortSocket(TargetPort port)
@@ -250,12 +250,12 @@ public class HtcsSocketManager : IDisposable
     {
         if (this.portEvObservers.Contains(callback))
             return;
-            
-        /* Push creation events for all current target ports. */
-        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent(port.Info, PortEventType.Added)));
 
-        /* Register the callback. */
-        this.portEvObservers.Add(callback);
+        /* Push creation events for all current target ports. */
+        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.Info, Type = PortEventType.Added }));
+
+    /* Register the callback. */
+    this.portEvObservers.Add(callback);
     }
     
     public async Task RegisterEventCallbackAsync(EventRecorder<PortEvent> callback)

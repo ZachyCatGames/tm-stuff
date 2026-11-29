@@ -27,4 +27,8 @@
     <Protobuf Include="protos\HtcsTypes.proto" GrpcServices="None" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="CommandShell\" />
+  </ItemGroup>
+
 </Project>
