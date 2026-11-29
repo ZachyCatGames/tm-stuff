@@ -6,22 +6,20 @@ using Grpc.Net.Client;
 
 namespace TmGui.Services;
 
-public class TargetManagerProxy
+public class TargetManagerProxy : ITargetManager
 {
     private static TargetManagerService.TargetManagerServiceClient client;
 
-    public class UserContext
+    public class UserContext : ITargetManager.IUserContext
     {
-        private TargetManagerService.TargetManagerServiceClient client;
         private readonly int contextId;
         private readonly UInt64 flags;
 
         public bool HasTargetEvent => (flags & ManagerContextFlags.TargetEvent) != 0;
         public bool HasDiscoverTarget => (flags & ManagerContextFlags.TargetDiscover) != 0;
         
-        public UserContext(TargetManagerService.TargetManagerServiceClient client, int ctxId, UInt64 flags)
+        public UserContext(int ctxId, UInt64 flags)
         {
-            this.client    = client;
             this.contextId = ctxId;
             this.flags     = flags;
         }
@@ -53,11 +51,13 @@ public class TargetManagerProxy
     
     public TargetManagerProxy() {}
 
-    public async Task<UserContext> InitializeUserContextAsync(UInt64 flags)
+    public async Task<ITargetManager.IUserContext> InitializeUserContextAsync(UInt64 flags)
     {
         var reply = await client.InitializeUserContextAsync(new InitManagerClientContextRequest { Flags = flags });
-        return new UserContext(client, reply.ContextId, flags);
+        return new UserContext(reply.ContextId, flags);
     }
+
+    public ITarget CreateTarget(string serialNum) => new TargetProxy(serialNum);
     
     public async Task<(TargetResult, int)> QueryTargetCount(QueryType type)
     {

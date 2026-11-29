@@ -9,24 +9,22 @@ using TmGui.htcs;
 
 namespace TmGui.Services;
 
-public class TargetProxy
+public class TargetProxy : ITarget
 {
     public string SerialNumber { get; init; }
 
     private static TargetService.TargetServiceClient client;
 
-    public class UserContext
+    public class UserContext : ITarget.IUserContext
     {
-        private readonly TargetService.TargetServiceClient client;
         private readonly int contextId;
         private readonly UInt64 flags;
         private readonly string serialNumber;
-
+        
         public bool HasHTCSEvent => (flags & TargetContextFlags.HTCS) != 0;
 
-        public UserContext(TargetService.TargetServiceClient client, int contextId, UInt64 flags, string serialNumber)
+        public UserContext(int contextId, UInt64 flags, string serialNumber)
         {
-            this.client       = client;
             this.contextId    = contextId;
             this.flags        = flags;
             this.serialNumber = serialNumber;
@@ -34,10 +32,15 @@ public class TargetProxy
 
         public async Task<(TargetResult, PortEvent?)> GetPortEventAsync(CancellationToken ct = default)
         {
-            var reply = await this.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber }, new CallOptions(cancellationToken: ct));
+            var reply = await TargetProxy.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber }, new CallOptions(cancellationToken: ct));
             if (reply.Result == TargetResult.Success)
                 return (reply.Result, reply.Event);
             return (reply.Result, null);
+        }
+
+        public async Task CloseAsync()
+        {
+            await TargetProxy.client.FinalizeUserContextAsync(new FiniTargetClientContextRequest() { SerialNumber = this.serialNumber, ContextId = this.contextId });
         }
     }
     
@@ -75,12 +78,12 @@ public class TargetProxy
         return reply.Result;
     }
 
-    public async Task<(TargetResult, UserContext?)> InitializeUserContextAsync(UInt64 flags)
+    public async Task<(TargetResult, ITarget.IUserContext?)> InitializeUserContextAsync(UInt64 flags)
     {
         var reply = await client.InitializeUserContextAsync(new InitTargetClientContextRequest() { SerialNumber = SerialNumber, Flags = flags });
         if (reply.Result != TargetResult.Success)
             return (reply.Result, null);
-        return (reply.Result, new UserContext(client, reply.ContextId, flags, this.SerialNumber));
+        return (reply.Result, new UserContext(reply.ContextId, flags, this.SerialNumber));
     }
 
     public async Task<(TargetResult, int)> QueryPortCountAsync()

@@ -13,8 +13,8 @@ using CommunityToolkit.Mvvm.Input;
 
 public partial class TargetListViewModel : ViewModelBase
 {
-    private TargetManagerProxy managerProxy;
-    private TargetManagerProxy.UserContext managerCtx;
+    private ITargetManager managerProxy;
+    private ITargetManager.IUserContext managerCtx;
     
     private ConnectionList connList;
 
@@ -40,7 +40,7 @@ public partial class TargetListViewModel : ViewModelBase
     public partial bool IsDisconnecting { get; private set; }
 
 
-    public TargetListViewModel(TargetManagerProxy proxy)
+    public TargetListViewModel(ITargetManager proxy)
     {
         /* Init values. */
         managerProxy      = proxy;
@@ -82,7 +82,7 @@ public partial class TargetListViewModel : ViewModelBase
             else
             {
                 /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel();
+                var targ = new TargetInfoViewModel(this.managerProxy);
                 await targ.OnTargetEvent(ev.EventType, ev.Info);
                 Targets.Add(targ);
                 targetMap.Add(ev.Info.SerialNumber, targ);
@@ -107,7 +107,7 @@ public partial class TargetListViewModel : ViewModelBase
             else
             {
                 /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel();
+                var targ = new TargetInfoViewModel(this.managerProxy);
                 await targ.OnTargetEvent(TargetEventType.Disconnected, ev.Info);
                 Targets.Add(targ);
                 targetMap.Add(ev.Info.SerialNumber, targ);

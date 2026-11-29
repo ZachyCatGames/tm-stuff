@@ -13,7 +13,9 @@ using CommunityToolkit.Mvvm.Input;
 
 public partial class TargetInfoViewModel : ViewModelBase
 {
-    private TargetProxy.UserContext? targetCtx;
+    private ITargetManager manager;
+    
+    private ITarget.IUserContext? targetCtx;
     
     [ObservableProperty]
     public partial string SerialNumber { get; private set; }
@@ -56,9 +58,10 @@ public partial class TargetInfoViewModel : ViewModelBase
     private Task?                   htcsLoopTask;
     private CancellationTokenSource htcsLoopCts = new();
 
-    public TargetInfoViewModel()
+    public TargetInfoViewModel(ITargetManager manager)
     {
-        this.Status = TargetStatus.Invalid;
+        this.Status  = TargetStatus.Invalid;
+        this.manager = manager;
     }
 
     public void Update(TargetInfo info)
@@ -92,7 +95,7 @@ public partial class TargetInfoViewModel : ViewModelBase
         }
         
         /* Attempt to connect to the target. */
-        TargetProxy targ = new(serial);
+        ITarget targ = this.manager.CreateTarget(serial);
         var (result, info) = await targ.ConnectAsync();
         
         /* Update connection result. */
