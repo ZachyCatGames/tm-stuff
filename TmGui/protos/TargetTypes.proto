@@ -26,6 +26,8 @@ enum TargetStatus {
   TargetStatus_Unplugged = 2;
   TargetStatus_Asleep = 3;
   TargetStatus_MinimalSleep = 4;
+  
+  TargetStatus_Invalid = 100;
 }
 
 enum QueryType {

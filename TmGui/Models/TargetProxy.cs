@@ -1,3 +1,5 @@
+using System.Threading;
+using Grpc.Core;
 using TmGui.htcs;
 
 namespace TmGui.Models;
@@ -32,9 +34,9 @@ public class TargetProxy
             this.serialNumber = serialNumber;
         }
 
-        public async Task<(TargetResult, PortEvent?)> GetPortEventAsync()
+        public async Task<(TargetResult, PortEvent?)> GetPortEventAsync(CancellationToken ct = default)
         {
-            var reply = await this.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber });
+            var reply = await this.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber }, new CallOptions(cancellationToken: ct));
             if (reply.Result == TargetResult.Success)
                 return (reply.Result, reply.Event);
             return (reply.Result, null);
@@ -73,6 +75,14 @@ public class TargetProxy
     {
         var reply = await client.DisconnectAsync(new DisconnectTargetRequest { SerialNumber = SerialNumber });
         return reply.Result;
+    }
+
+    public async Task<(TargetResult, UserContext?)> InitializeUserContextAsync(UInt64 flags)
+    {
+        var reply = await client.InitializeUserContextAsync(new InitTargetClientContextRequest() { SerialNumber = SerialNumber, Flags = flags });
+        if (reply.Result != TargetResult.Success)
+            return (reply.Result, null);
+        return (reply.Result, new UserContext(client, reply.ContextId, flags, this.SerialNumber));
     }
 
     public async Task<(TargetResult, int)> QueryPortCountAsync()

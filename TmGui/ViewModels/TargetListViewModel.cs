@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel.__Internals;
 
 namespace TmGui.ViewModels;
@@ -13,9 +14,12 @@ using TmGui.Models;
 public partial class TargetListViewModel : ViewModelBase
 {
     private TargetManagerProxy managerProxy;
+    private TargetManagerProxy.UserContext managerCtx;
+    
     private ConnectionList connList;
 
     public ObservableCollection<TargetInfoViewModel> Targets { get; private set; } = new();
+    private Dictionary<string, TargetInfoViewModel> targetMap = new();
     
     [ObservableProperty]
     public partial TargetInfoViewModel SelectedTarget { get; set; }
@@ -45,56 +49,70 @@ public partial class TargetListViewModel : ViewModelBase
         IsRefreshing      = false;
         connList          = ConnectionList.Get();
         
-        /* Perform initial refresh. */
-        _ = RefreshTargetListImpl();
+        /* Start update loop. */
+        _ = StartUpdateLoops();
     }
 
-    private async Task RefreshTargetListImpl()
+    private async Task StartUpdateLoops()
     {
-        /* Note that we're refreshing. */
-        IsRefreshing = true;
-        
-        /* First, read the number of available targets. */
-        var (r, count) = await managerProxy.QueryTargetCount(QueryType.All);
-        if (r != TargetResult.Success)
+        /* Create a manager context. */
+        managerCtx = await managerProxy.InitializeUserContextAsync(ManagerContextFlags.TargetEvent | ManagerContextFlags.TargetDiscover);
+
+        _ = TargetEventLoop();
+        _ = DiscoverLoop();
+    }
+
+    private async Task TargetEventLoop()
+    {
+        while (true)
         {
-            LastRefreshResult = r;
-            return;
-        }
-        
-        /* Then, actually read the target infos. */
-        var (r2, targs) = await managerProxy.QueryTargetInfo(QueryType.All, count);
-        LastRefreshResult = r2;
-        if (r2 == TargetResult.Success)
-        {
-            /* Get the connection list. */
-            ConnectionList connList = ConnectionList.Get();
+            /* Wait for an update... */
+            var ev = await managerCtx.GetTargetUpdateAsync();
             
-            /* Clear the current target list. */
-            Targets.Clear();
+            Debug.WriteLine("sn={0}, status={1}", ev.Info.SerialNumber, ev.Info.Status);
             
-            //targs.ForEach(t => Debug.WriteLine(t.SerialNumber));
-            
-            /* Add the newer targets to it. */
-            foreach (var targ in targs)
+            /* Check if we already have it. */
+            if (targetMap.ContainsKey(ev.Info.SerialNumber))
             {
-                /* Add to the list. */
-                var targVm = new TargetInfoViewModel(targ);
-                Targets.Add(targVm);
+                var targ = targetMap[ev.Info.SerialNumber];
                 
-                /* Create a connection if it's connected and we don't already have one. */
-                if (targ.Status == TargetStatus.Connected && !connList.IsConnected(targ.SerialNumber))
-                    await ConnectImpl(targVm);
+                /* Update the preexisting target. */
+                targ.OnTargetEvent(ev.EventType, ev.Info);
+            }
+            else
+            {
+                /* Otherwise, create a new target entry. */
+                var targ = new TargetInfoViewModel();
+                await targ.OnTargetEvent(ev.EventType, ev.Info);
+                Targets.Add(targ);
+                targetMap.Add(ev.Info.SerialNumber, targ);
             }
         }
-        
-        /* Note that we're done refreshing. */
-        IsRefreshing = false;
     }
-    
-    void OnTargetRefresh()
+
+    private async Task DiscoverLoop()
     {
-        _ = RefreshTargetListImpl();
+        while (true)
+        {
+            /* Wait for an update... */
+            var ev = await managerCtx.DiscoverTargetAsync();
+            
+            /* Check if we already have it. */
+            if (targetMap.ContainsKey(ev.Info.SerialNumber))
+            {
+                /* Update the preexisting target. */
+                var targ = targetMap[ev.Info.SerialNumber];
+                targ.Status = ev.Info.Status;
+            }
+            else
+            {
+                /* Otherwise, create a new target entry. */
+                var targ = new TargetInfoViewModel();
+                await targ.OnTargetEvent(TargetEventType.Disconnected, ev.Info);
+                Targets.Add(targ);
+                targetMap.Add(ev.Info.SerialNumber, targ);
+            }
+        }
     }
 
     private async Task ConnectImpl(TargetInfoViewModel target)

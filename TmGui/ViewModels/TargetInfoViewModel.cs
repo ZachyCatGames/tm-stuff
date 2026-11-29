@@ -1,4 +1,7 @@
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
+using TmGui.htcs;
 
 namespace TmGui.ViewModels;
 
@@ -10,6 +13,8 @@ using CommunityToolkit.Mvvm.Input;
 
 public partial class TargetInfoViewModel : ViewModelBase
 {
+    private TargetProxy.UserContext? targetCtx;
+    
     [ObservableProperty]
     public partial string SerialNumber { get; private set; }
     
@@ -23,7 +28,7 @@ public partial class TargetInfoViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsConnected))]
     [NotifyPropertyChangedFor(nameof(IsDisconnected))]
     [NotifyPropertyChangedFor(nameof(ConnOptionString))]
-    public partial TargetStatus Status { get; private set; } = TargetStatus.Disconnected;
+    public partial TargetStatus Status { get; set; } = TargetStatus.Disconnected;
     
     [ObservableProperty]
     public partial bool IsConnecting { get; private set; } = false;
@@ -45,11 +50,15 @@ public partial class TargetInfoViewModel : ViewModelBase
     
     public string ConnOptionString => Status == TargetStatus.Disconnected ? "Connect" : "Disconnect";
 
+    private readonly Dictionary<string, HtcsEntryViewModel> htcsEntriesDict = new();
     public ObservableCollection<HtcsEntryViewModel> HtcsEntries { get; private set; } = new();
 
-    public TargetInfoViewModel(TargetInfo info)
+    private Task?                   htcsLoopTask;
+    private CancellationTokenSource htcsLoopCts = new();
+
+    public TargetInfoViewModel()
     {
-        Update(info);
+        this.Status = TargetStatus.Invalid;
     }
 
     public void Update(TargetInfo info)
@@ -61,6 +70,9 @@ public partial class TargetInfoViewModel : ViewModelBase
         Status         = info.Status;
     }
     
+    /* NOTE: Connect/Disconnect don't update the target status, the parent
+     * manager class _should_ receive a connect/disconnect event and update
+     * this instance. */
     public async Task ConnectAsync()
     {
         string serial = SerialNumber;
@@ -88,9 +100,6 @@ public partial class TargetInfoViewModel : ViewModelBase
         {
             connList.Register(serial, targ);
             Update(info);
-
-            /* Update our htcs entries. */
-            await RefreshHtcsEntries();
         }
 
         /* We're done connecting, indicate so. */
@@ -115,63 +124,130 @@ public partial class TargetInfoViewModel : ViewModelBase
         /* Get the proxy object. */
         TargetProxy? targ = connList.GetTarget(serial);
         Debug.Assert(targ != null);
-        
-        /* Unregister the target. */
-        bool dis = connList.Unregister(serial);
-        Debug.Assert(dis);    
     
         /* Actually disconnect. */
         await targ.DisconnectAsync();
-        
-        /* Set our status to disconnected. */
-        Status = TargetStatus.Disconnected;
-        
+
         /* We're done disconnecting, indicate so. */
-        IsConnecting = false;
+        IsDisconnecting = false;
     }
 
-    public async Task RefreshHtcsEntries()
+    private async Task OnConnectedAsync(TargetInfo info)
     {
         string serial = SerialNumber;
         ConnectionList connList = ConnectionList.Get();
         
-        /* Indicate we're refreshing the port list. */
-        IsRefreshingPortList = true;
+        /* Create & register a target proxy object. */
+        TargetProxy targ = new(serial);
+        connList.Register(serial, targ);
+        Update(info);
         
-        /* Get the proxy object. */
-        TargetProxy? targ = connList.GetTarget(serial);
-        if (targ == null)
-        {
-            PortRefreshResult = TargetResult.NotConnected;
-            IsRefreshingPortList = false;
+        /* Construct a user context. */
+        var (res, ctx) = await targ.InitializeUserContextAsync(TargetContextFlags.HTCS);
+        if (res != TargetResult.Success)
             return;
-        }
         
-        /* Get the number of ports. */
-        var (r1, count) = await targ.QueryPortCountAsync();
-        if (r1 != TargetResult.Success)
-        {
-            PortRefreshResult = r1;
-            IsRefreshingPortList = false;
-            return;
-        }
-        
-        Debug.WriteLine("htcs count = " + count);
-        
-        /* Get info on all current ports. */
-        var (r2, infos) = await targ.QueryHtcsPortInfosAsync(count);
-        PortRefreshResult = r2;
-        
-        /* Update our list of ports. */
-        HtcsEntries.Clear();
-        infos.ForEach(t => HtcsEntries.Add(new HtcsEntryViewModel(t)));
+        /* Assign the user context. */
+        this.targetCtx = ctx;
 
-        foreach (var h in HtcsEntries)
+        /* Start the htcs event loop. */
+        this.htcsLoopCts  = new();
+        this.htcsLoopTask = this.HtcsEventLoop();
+    }
+    
+    private async Task OnDisconnectedAsync()
+    {
+        string serial = SerialNumber;
+        ConnectionList connList = ConnectionList.Get();
+        
+        /* Cancel the htcs event loop. */
+        if (this.htcsLoopTask != null)
         {
-            Debug.WriteLine("port " + h.PortName);
+            await this.htcsLoopCts.CancelAsync();
+            await this.htcsLoopTask;
         }
 
-        /* Indicate we're done. */
-        IsRefreshingPortList = false;
+        /* Clear the port list. */
+        this.htcsEntriesDict.Clear();
+        this.HtcsEntries.Clear();
+        
+        /* Unregister ourself. */
+        connList.Unregister(serial);
+    }
+    
+    public async Task OnTargetEvent(TargetEventType type, TargetInfo info)
+    {
+        var status = info.Status;
+        if (status == this.Status)
+            return;
+
+        /* Update our status. */
+        this.Update(info);
+        
+        switch (status)
+        {
+            case TargetStatus.Disconnected:
+            {
+                await this.OnDisconnectedAsync();
+                break;
+            }
+            case TargetStatus.Connected:
+            {
+                await this.OnConnectedAsync(info);
+                break;
+            }
+            default: break;
+        }
+    }
+
+    private void OnPortAdded(PortInfo info)
+    {
+        /* Drop it if we already have a port w/ this name. */
+        if (this.htcsEntriesDict.ContainsKey(info.PortName))
+            return;
+                
+        /* Construct a new port entry and register it. */
+        var entry = new HtcsEntryViewModel(info);
+        this.htcsEntriesDict.Add(info.PortName, entry);
+        this.HtcsEntries.Add(entry);
+    }
+
+    private void OnPortRemoved(PortInfo info)
+    {
+        /* Drop if we don't have this port registered. */
+        if (!this.htcsEntriesDict.TryGetValue(info.PortName, out var entry))
+            return;
+        
+        /* Remove the port. */
+        this.htcsEntriesDict.Remove(info.PortName);
+        this.HtcsEntries.Remove(entry);
+    }
+    
+    public async Task HtcsEventLoop()
+    {
+        while (true)
+        {
+            var ctx = this.targetCtx;
+            if (ctx == null)
+                return;
+            
+            /* Wait for an update... */
+            var (res, ev) = await ctx.GetPortEventAsync(this.htcsLoopCts.Token);
+            if (res == TargetResult.OperationCanceled)
+                return;
+
+            if (ev == null)
+                continue;
+
+            if (ev.Type == PortEventType.Added)
+            {
+                this.OnPortAdded(ev.Info);
+            }
+            else if (ev.Type == PortEventType.Removed)
+            {
+                this.OnPortRemoved(ev.Info);
+            }
+
+        }
     }
 }
