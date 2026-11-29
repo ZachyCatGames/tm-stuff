@@ -1,6 +1,6 @@
 using System;
 
-namespace TmGui.Models;
+namespace TmGui.Services;
 
 public class ManagerContextFlags
 {

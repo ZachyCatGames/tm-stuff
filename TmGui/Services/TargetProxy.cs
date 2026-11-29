@@ -1,15 +1,13 @@
-using System.Threading;
-using Grpc.Core;
-using TmGui.htcs;
-
-namespace TmGui.Models;
-
 using System;
-using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Grpc.Core;
 using Grpc.Net.Client;
-using System.Reflection.Metadata;
+using TmGui.htcs;
+
+namespace TmGui.Services;
 
 public class TargetProxy
 {

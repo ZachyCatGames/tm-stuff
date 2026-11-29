@@ -4,13 +4,14 @@ using Avalonia.Markup.Xaml;
 using TmGui.ViewModels;
 using TmGui.Views;
 using Grpc.Net.Client;
+using TmGui.Services;
 
 namespace TmGui;
 
 public partial class App : Application
 {
     private GrpcChannel channel;
-    private Models.TargetManagerProxy managerProxy;
+    private TargetManagerProxy managerProxy;
     
     public override void Initialize()
     {
@@ -23,8 +24,8 @@ public partial class App : Application
         channel = GrpcChannel.ForAddress("http://localhost:5138");
         
         /* Setup static vars for proxy objects. */
-        Models.TargetManagerProxy.Initialize(channel);
-        Models.TargetProxy.Initialize(channel);
+        TargetManagerProxy.Initialize(channel);
+        TargetProxy.Initialize(channel);
         
         /* Setup manager proxy. */
         managerProxy = new();

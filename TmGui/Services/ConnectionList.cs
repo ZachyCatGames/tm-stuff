@@ -1,9 +1,6 @@
-using System.Threading;
-using System.Threading.Tasks;
-
-namespace TmGui.Models;
-
 using System.Collections.Generic;
+
+namespace TmGui.Services;
 
 public class ConnectionList
 {

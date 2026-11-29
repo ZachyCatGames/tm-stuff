@@ -1,11 +1,10 @@
 using System;
-using System.Linq;
-
-namespace TmGui.Models;
-
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Grpc.Net.Client;
+
+namespace TmGui.Services;
 
 public class TargetManagerProxy
 {

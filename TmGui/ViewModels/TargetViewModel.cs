@@ -1,8 +1,9 @@
+using TmGui.Services;
+
 namespace TmGui.ViewModels;
 
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using Models;
 
 public class TargetViewModel
 {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel.__Internals;
+using TmGui.Services;
 
 namespace TmGui.ViewModels;
 
@@ -9,7 +10,6 @@ using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using TmGui.Models;
 
 public partial class TargetListViewModel : ViewModelBase
 {
