@@ -289,7 +289,7 @@ public class ShellClientManager : IDisposable
     private readonly Lock targetsLock = new();
     private readonly Lock threadLock  = new();
 
-    private bool done = false;
+    private bool done = true;
 
     public ShellClientManager()
     {
@@ -319,7 +319,7 @@ public class ShellClientManager : IDisposable
         /* Start the worker thread if needed. */
         using (var t = threadLock.EnterScope())
         {
-            if (this.shellThread == null)
+            if (this.done)
                 this.StartWorkerUnsafe();
         }
 
@@ -347,7 +347,7 @@ public class ShellClientManager : IDisposable
         }
         
         /* Stop the worker if no more clients are registered. */
-        if (this.targets.Count == 0)
+        if (this.targets.Count == 0 && !this.done)
             this.EndWorkerUnsafe();
     }
     
@@ -369,6 +369,7 @@ public class ShellClientManager : IDisposable
 
     private void StartWorkerUnsafe()
     {
+        this.EndWorkerUnsafe();
         this.done = false;
         this.shellThread = new(ShellWorker);
         this.shellThread.Start();
@@ -376,10 +377,11 @@ public class ShellClientManager : IDisposable
 
     private void EndWorkerUnsafe()
     {
+        this.done = true;
         if (this.shellThread != null)
         {
-            this.done = true;
             this.shellThread.Join();
+            this.shellThread = null;
         }
     }
     
@@ -403,8 +405,12 @@ public class ShellClientManager : IDisposable
                 }
                 
                 /* Check if we're done. */
-                if (this.done)
+                if (this.done || errorList.Count == 0)
+                {
+                    this.done = true;
                     return;
+                }
+
             }
             
             /* Wait for a socket to be ready. */

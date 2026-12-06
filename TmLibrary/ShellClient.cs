@@ -27,4 +27,9 @@ public class ShellClient : IDisposable
     {
         return ShellClientManager.GetInstance().DoCommandAsync(this.shellHandle, cmdType, buffer);
     }
+
+    public static void FinalizeManager()
+    {
+        ShellClientManager.GetInstance().Dispose();
+    }
 }

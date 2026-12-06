@@ -18,7 +18,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
-public partial class TargetInfoViewModel : ViewModelBase
+public partial class TargetInfoViewModel : ViewModelBase, IDisposable
 {
     private ITargetManager manager;
     
@@ -55,6 +55,8 @@ public partial class TargetInfoViewModel : ViewModelBase
 
     [ObservableProperty]
     public partial TargetResult PortRefreshResult { get; private set; } = TargetResult.Success;
+    
+    public bool IsShellAttached => this.shell != null;
 
     public bool IsConnected => Status == TargetStatus.Connected;
     public bool IsDisconnected => Status == TargetStatus.Disconnected;
@@ -71,6 +73,30 @@ public partial class TargetInfoViewModel : ViewModelBase
     {
         this.Status  = TargetStatus.Invalid;
         this.manager = manager;
+    }
+
+    public void Dispose()
+    {
+        this.ClearShell();
+        this.ClearTargetContext();
+    }
+
+    private void ClearTargetContext()
+    {
+        if (this.targetCtx != null)
+        {
+            this.targetCtx.Dispose();
+            this.targetCtx = null;
+        }
+    }
+
+    private void ClearShell()
+    {
+        if (this.IsShellAttached)
+        {
+            this.shell.Dispose();
+            this.shell = null;
+        }
     }
 
     public void Update(TargetInfo info)
@@ -151,7 +177,7 @@ public partial class TargetInfoViewModel : ViewModelBase
     private async Task Reboot()
     {
         Debug.WriteLine("[target] Reboot start");
-        if (this.shell == null)
+        if (!this.IsShellAttached)
         {
             Debug.WriteLine("[target] cs not connected for Reboot");
             return;
@@ -165,13 +191,13 @@ public partial class TargetInfoViewModel : ViewModelBase
     private async Task Shutdown()
     {
         Debug.WriteLine("[target] Shutdown start");
-        if (this.shell == null)
+        if (!this.IsShellAttached)
         {
             Debug.WriteLine("[target] cs not connected for Shutdown");
             return;
         }
         
-        await this.shell.Reboot();
+        await this.shell.Shutdown();
         Debug.WriteLine("[target] Shutdown end");
     }
 
@@ -179,7 +205,7 @@ public partial class TargetInfoViewModel : ViewModelBase
     private async Task LaunchApplication()
     {
         Debug.WriteLine("[target] LaunchApplication start");
-        if (this.shell == null)
+        if (!this.IsShellAttached)
         {
             Debug.WriteLine("[target] cs not connected for LaunchApplication");
             return;
@@ -252,11 +278,7 @@ public partial class TargetInfoViewModel : ViewModelBase
         this.HtcsEntries.Clear();
         
         /* If we still have a shell session, destroy it. */
-        if (this.shell != null)
-        {
-            this.shell.Dispose();
-            this.shell = null;
-        }
+        this.ClearShell();
         
         /* Unregister ourself. */
         connList.Unregister(serial);
@@ -325,11 +347,10 @@ public partial class TargetInfoViewModel : ViewModelBase
         this.HtcsEntries.Remove(entry);
         
         /* Check if it's the cs port, close the shell session if it is. */
-        if (info.PortName == CommandShellBuilderImpl.CsName && this.shell != null)
+        if (info.PortName == CommandShellBuilderImpl.CsName)
         {
             Debug.WriteLine("[target] cs disconnecting");
-            this.shell.Dispose();
-            this.shell = null;
+            this.ClearShell();
             Debug.WriteLine("[target] cs disconnected");
         }
     }

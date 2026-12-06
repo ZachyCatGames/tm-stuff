@@ -30,6 +30,18 @@ public class TargetProxy : ITarget
             this.serialNumber = serialNumber;
         }
 
+        public void Dispose()
+        {
+            try
+            {
+                client.FinalizeUserContext(new FiniTargetClientContextRequest() { ContextId = this.contextId, SerialNumber = this.serialNumber });
+            }
+            catch (Exception)
+            {
+                /* ... */
+            }
+        }
+
         public async Task<(TargetResult, PortEvent?)> GetPortEventAsync(CancellationToken ct = default)
         {
             var reply = await TargetProxy.client.GetHtcsPortUpdateAsync(new GetHtcsPortUpdateRequest { ContextId = this.contextId, SerialNumber = serialNumber }, new CallOptions(cancellationToken: ct));

@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel.__Internals;
@@ -11,7 +12,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
-public partial class TargetListViewModel : ViewModelBase
+public partial class TargetListViewModel : ViewModelBase, IDisposable
 {
     private ITargetManager managerProxy;
     private ITargetManager.IUserContext managerCtx;
@@ -51,6 +52,13 @@ public partial class TargetListViewModel : ViewModelBase
         
         /* Start update loop. */
         _ = StartUpdateLoops();
+    }
+
+    public void Dispose()
+    {
+        foreach (var target in this.Targets)
+            target.Dispose();
+        this.managerCtx.Dispose();
     }
 
     private async Task StartUpdateLoops()

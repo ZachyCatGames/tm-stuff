@@ -23,6 +23,18 @@ public class TargetManagerProxy : ITargetManager
             this.contextId = ctxId;
             this.flags     = flags;
         }
+        
+        public void Dispose()
+        {
+            try
+            {
+                client.FinalizeUserContext(new FiniManagerClientContextRequest() { ContextId = this.contextId });
+            }
+            catch (Exception)
+            {
+                /* ... */
+            }
+        }
 
         public async Task<GetTargetUpdateReply> GetTargetUpdateAsync()
         {

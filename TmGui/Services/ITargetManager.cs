@@ -7,7 +7,7 @@ namespace TmGui.Services;
 
 public interface ITargetManager
 {
-    public interface IUserContext
+    public interface IUserContext : IDisposable
     {
         public bool HasTargetEvent    { get; }
         public bool HasDiscoverTarget { get; }

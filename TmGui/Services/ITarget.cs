@@ -8,7 +8,7 @@ namespace TmGui.Services;
 
 public interface ITarget
 {
-    public interface IUserContext
+    public interface IUserContext : IDisposable
     {
         public bool HasHTCSEvent { get; }
 

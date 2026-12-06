@@ -5,13 +5,15 @@ using TmGui.ViewModels;
 using TmGui.Views;
 using Grpc.Net.Client;
 using TmGui.Services;
+using TmLibrary;
 
 namespace TmGui;
 
 public partial class App : Application
 {
-    private GrpcChannel channel;
-    private TargetManagerProxy managerProxy;
+    private GrpcChannel? channel = null;
+    private TargetManagerProxy? managerProxy = null;
+    private MainViewModel? mainViewModel = null;
     
     public override void Initialize()
     {
@@ -32,12 +34,25 @@ public partial class App : Application
         
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            desktop.Exit += this.OnExit;
+
+            this.mainViewModel = new(managerProxy);
             desktop.MainWindow = new MainWindow
             {
-                DataContext = new MainViewModel(managerProxy),
+                DataContext = this.mainViewModel,
             };
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
+    {
+        if (this.mainViewModel != null)
+        {
+            this.mainViewModel.Dispose();
+            this.mainViewModel = null;
+        }
+        ShellClient.FinalizeManager();
     }
 }
