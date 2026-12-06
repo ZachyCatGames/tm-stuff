@@ -16,6 +16,11 @@ public class ScsShell : ICommandShell
     {
         this.shellClient = new ShellClient(endPoint);
     }
+
+    public void Dispose()
+    {
+        this.shellClient.Dispose();
+    }
     
     protected nn.Result GetReplyResult(ShellClientManager.ReplyInfo? r)
     {

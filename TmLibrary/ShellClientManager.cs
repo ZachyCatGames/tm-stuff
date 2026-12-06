@@ -24,7 +24,7 @@ public class ShellClientManager : IDisposable
         public byte[] buffer;
     }
     
-    private class TargetState
+    private class TargetState : IDisposable
     {
         private struct CommandInfo
         {
@@ -128,9 +128,20 @@ public class ShellClientManager : IDisposable
             this.ClearSendPointers(MemoryUtils.AsByteSpan(ref this.currentSendTask.cmd.header).ToArray());
         }
 
-        private void CancelAll()
+        public void Dispose()
         {
-            
+            this.Socket.Close();
+            this.Socket.Dispose();
+
+            foreach (var task in this.sendQueue)
+                task.tcs.TrySetCanceled();
+            foreach (var task in this.receiveReadyTasks)
+                task.Value.tcs.TrySetCanceled();
+
+            if (this.currentReceiveTask != null)
+                this.currentReceiveTask.tcs.TrySetCanceled();
+            if (this.currentSendTask != null)
+                this.currentSendTask.tcs.TrySetCanceled();
         }
 
         private void ClearReceivePointers(byte[] buffer)
@@ -269,28 +280,24 @@ public class ShellClientManager : IDisposable
         }
     }
 
-    private readonly Thread shellThread;
+    private Thread? shellThread;
     
     private readonly List<TargetState> targets = new();
     
     private readonly Dictionary<Socket, TargetState> targetsMap = new();
 
     private readonly Lock targetsLock = new();
+    private readonly Lock threadLock  = new();
 
     private bool done = false;
 
     public ShellClientManager()
     {
-        this.shellThread = new(ShellWorker);
-        
-        this.shellThread.Start();
-        
     }
 
     public void Dispose()
     {
-        this.done = true;
-        this.shellThread.Join();
+        this.EndWorkerUnsafe();
     }
 
     public object? RegisterClient(IPEndPoint address)
@@ -300,14 +307,48 @@ public class ShellClientManager : IDisposable
         /* Try to connect. */
         Socket socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         socket.Connect(address);
+        socket.Blocking = false;
+        
         
         TargetState target = new(socket);
         
         /* Register the target. */
         this.targets.Add(target);
         this.targetsMap[socket] = target;
+        
+        /* Start the worker thread if needed. */
+        using (var t = threadLock.EnterScope())
+        {
+            if (this.shellThread == null)
+                this.StartWorkerUnsafe();
+        }
 
         return socket;
+    }
+
+    public void UnregisterClient(object targetId)
+    {
+        using var t = threadLock.EnterScope();
+        
+        using (var s = this.targetsLock.EnterScope())
+        {
+            /* Find the target. */
+            if (targetId is not Socket socket)
+                return;
+            if (!this.targetsMap.TryGetValue(socket, out var target))
+                return;
+        
+            /* Remove it from both lists. */
+            this.targets.Remove(target);
+            this.targetsMap.Remove(socket);
+        
+            /* Dispose/destroy it. */
+            target.Dispose();
+        }
+        
+        /* Stop the worker if no more clients are registered. */
+        if (this.targets.Count == 0)
+            this.EndWorkerUnsafe();
     }
     
     public async Task<ReplyInfo?> DoCommandAsync(object targetId, CommandType cmdType, byte[] buffer)
@@ -326,7 +367,23 @@ public class ShellClientManager : IDisposable
         return await tcs;
     }
 
-    public void ShellWorker()
+    private void StartWorkerUnsafe()
+    {
+        this.done = false;
+        this.shellThread = new(ShellWorker);
+        this.shellThread.Start();
+    }
+
+    private void EndWorkerUnsafe()
+    {
+        if (this.shellThread != null)
+        {
+            this.done = true;
+            this.shellThread.Join();
+        }
+    }
+    
+    private void ShellWorker()
     {
         while (true)
         {
@@ -334,35 +391,31 @@ public class ShellClientManager : IDisposable
             var readList  = new List<Socket>();
             var writeList = new List<Socket>();
             var errorList = new List<Socket>();
-            foreach (var target in targets)
+            using (var s = targetsLock.EnterScope())
             {
-                if (target.IsReadyForSend)
-                    writeList.Add(target.Socket);
-                else if (target.IsReadyForReceive)
-                    readList.Add(target.Socket);
-                errorList.Add(target.Socket);
-            }
-
-            if (errorList.Count + readList.Count + writeList.Count == 0)
-            {
-                Thread.Sleep(10);
+                foreach (var target in targets)
+                {
+                    if (target.IsReadyForSend)
+                        writeList.Add(target.Socket);
+                    else if (target.IsReadyForReceive)
+                        readList.Add(target.Socket);
+                    errorList.Add(target.Socket);
+                }
                 
                 /* Check if we're done. */
                 if (this.done)
                     return;
-
-                continue;
             }
             
             /* Wait for a socket to be ready. */
             Socket.Select(readList, writeList, errorList, 10);
-            
-            /* Check if we're done. */
-            if (this.done)
-                return;
 
             using (var s = targetsLock.EnterScope())
             {
+                /* Check if we're done (again). */
+                if (this.done)
+                    return;
+                
                 /* Process reads. */
                 foreach (var sock in readList)
                 {
