@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LibUsbDotNet\src\LibUsbDotNet\LibUsbDotNet.csproj" />
+    <ProjectReference Include="..\TmLibrary\TmLibrary.csproj" />
   </ItemGroup>
 
 </Project>

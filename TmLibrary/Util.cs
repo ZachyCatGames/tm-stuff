@@ -41,4 +41,7 @@ public static class Util
     {
         return DecodeNullTerminatedString(enc, new ArraySegment<byte>(bs, index, count));
     }
+
+    public static byte[] EncodeNullTerminatedString(Encoding enc, string s) => enc.GetBytes(s + "\00");
+
 }
