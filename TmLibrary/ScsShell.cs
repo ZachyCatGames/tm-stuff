@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -11,6 +12,11 @@ public class ScsShell : ICommandShell
 {
     private ShellClient shellClient;
 
+    public ScsShell(IPEndPoint endPoint)
+    {
+        this.shellClient = new ShellClient(endPoint);
+    }
+    
     protected nn.Result GetReplyResult(ShellClientManager.ReplyInfo? r)
     {
         if (r == null)

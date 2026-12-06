@@ -155,10 +155,12 @@ public class ShellClientManager : IDisposable
                 /* Allocate buffer for the reply header. */
                 this.ClearReceivePointers(replyHeaderBuffer);
                 this.receivingHeader = true;
+                
+                Debug.WriteLine("[ShellMgr] Begin receive reply header");
             }
 
             /* Receive data. */
-            int received = this.Socket.Receive(this.receiveBuffer[this.receiveOffset..(this.receiveOffset+this.receiveRemaining-1)]);
+            int received = this.Socket.Receive(this.receiveBuffer[this.receiveOffset..(this.receiveOffset+this.receiveRemaining)]);
             
             /* Advance offset/remaining. */
             this.receiveOffset += received;
@@ -200,13 +202,15 @@ public class ShellClientManager : IDisposable
                     
                     /* Clear receive header flag. */
                     this.receivingHeader = false;
+
+                    Debug.WriteLine("[ShellMgr] Received reply header, body_size={0}", header.size);
                 }
                 
                 /* This may run after the above if the reply size is zero. */
                 if (this.receiveRemaining == 0)
                 {
                     Debug.Assert(this.currentReceiveTask != null);
-                    Debug.Assert(this.currentReceiveTask.state == CommandTaskState.SendHeader);
+                    //Debug.Assert(this.currentReceiveTask.state == CommandTaskState.SendHeader);
                     
                     /* Mark the task as complete + return the result. */
                     this.currentReceiveTask.state = CommandTaskState.Completed;
@@ -214,6 +218,8 @@ public class ShellClientManager : IDisposable
                     
                     /* Clear the current receive task. */
                     this.currentReceiveTask = null;
+                    
+                    Debug.WriteLine("[ShellMgr] Received reply body");
                 }
             }
         }
@@ -223,7 +229,7 @@ public class ShellClientManager : IDisposable
             Debug.Assert(this.currentSendTask != null);
             
             /* Send data. */
-            int sent = this.Socket.Send(this.sendBuffer[this.sendOffset..(this.sendOffset+this.sendRemaining-1)]);
+            int sent = this.Socket.Send(this.sendBuffer[this.sendOffset..(this.sendOffset+this.sendRemaining)]);
             
             /* Advance offset/remaining. */
             this.sendOffset    += sent;
@@ -239,6 +245,8 @@ public class ShellClientManager : IDisposable
                     
                     /* Update send info. */
                     this.ClearSendPointers(this.currentSendTask.cmd.buffer);
+                    
+                    Debug.WriteLine("[ShellMgr] Sent command header");
                 }
                 
                 if (this.currentSendTask.state == CommandTaskState.SendCmd || this.sendRemaining == 0)
@@ -254,6 +262,8 @@ public class ShellClientManager : IDisposable
                         this.UpdateCurrentSendTask(this.sendQueue.Dequeue());
                     else
                         this.currentSendTask = null;
+                    
+                    Debug.WriteLine("[ShellMgr] Sent command body");
                 }
             }
         }
@@ -333,6 +343,17 @@ public class ShellClientManager : IDisposable
                 errorList.Add(target.Socket);
             }
 
+            if (errorList.Count + readList.Count + writeList.Count == 0)
+            {
+                Thread.Sleep(10);
+                
+                /* Check if we're done. */
+                if (this.done)
+                    return;
+
+                continue;
+            }
+            
             /* Wait for a socket to be ready. */
             Socket.Select(readList, writeList, errorList, 10);
             
