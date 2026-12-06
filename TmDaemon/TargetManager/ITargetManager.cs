@@ -3,7 +3,7 @@ using Test.Target;
 
 namespace Test.TargetManager;
 
-public interface ITargetManager
+public interface ITargetManager : IDisposable
 {
     public Task<int> InitializeClientContext(UInt64 flags);
     public Task<TargetResult> FinalizeClientContext(int contextId);

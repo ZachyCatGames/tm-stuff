@@ -1,6 +1,6 @@
 namespace Test.TargetManager;
 
-public interface ITargetProvider
+public interface ITargetProvider : IDisposable
 {
     public Task<int> QueryDisconnectedCountAsync();
     public Task<List<TargetInfo>> QueryDisconnectedInfosAsync();

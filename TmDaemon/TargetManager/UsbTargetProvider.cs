@@ -10,7 +10,7 @@ using Test.Target;
 
 namespace Test.TargetManager;
 
-public class UsbTargetProvider : ITargetProvider, IDisposable
+public class UsbTargetProvider : ITargetProvider
 {
     class TargetInfoReader : IDisposable
     {
@@ -146,7 +146,15 @@ public class UsbTargetProvider : ITargetProvider, IDisposable
 
     public void Dispose()
     {
+        /* Stop hotplug. */
+        if (this.hotplugMonitor != null)
+            this.EndTargetHotplug();
+        
+        /* Destroy our usb context. */
         this.context.Dispose();
+        
+        /* The manager _should_ have already closed all targets. */
+        Debug.Assert(this.connectedTargets.Count == 0);
     }
     
     private async Task<BeaconPacket?> GetBeaconPacket(UsbDevice device)
@@ -236,7 +244,7 @@ public class UsbTargetProvider : ITargetProvider, IDisposable
             }
             catch (Exception e)
             {
-                srvMgr.Finalize();
+                srvMgr.Dispose();
                 return null;
             }
 
@@ -248,14 +256,12 @@ public class UsbTargetProvider : ITargetProvider, IDisposable
             }
             catch (Exception e)
             {
-                await pktMgr.DisconnectAsync();
                 pktMgr.Dispose();
                 return null;
             }
 
             if (targ.Info == null)
             {
-                await targ.DisconnectAsync();
                 targ.Dispose();
                 return null;
             }
@@ -431,6 +437,6 @@ public class UsbTargetProvider : ITargetProvider, IDisposable
             return;
 
         /* Notify the parent target. */
-        this.connectedTargets[id].NotifyAbruptClose();
+        this.parent.NotifyAbruptDisconnectEvent(this.connectedTargets[id]);
     }
 }

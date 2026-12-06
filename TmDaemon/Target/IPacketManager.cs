@@ -10,8 +10,6 @@ namespace Test.Target;
 
 public interface IPacketManager : IDisposable
 {
-    public Task DisconnectAsync();
-
     public Task NotifySuspendAsync();
     public Task NotifyResumeAsync(object obj);
 }

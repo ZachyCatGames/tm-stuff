@@ -18,8 +18,7 @@ public class TargetManagerImpl : ITargetManager
 
     private readonly List<TargetInfo> registeredInfo = new();
     private readonly SemaphoreSlim    targetEvLock   = new(1);
-
-    private bool isDiscoveryActive = false;
+    
     private readonly List<TargetInfo> discovered = new();
     private readonly SemaphoreSlim discoveryLock = new(1);
 
@@ -49,6 +48,17 @@ public class TargetManagerImpl : ITargetManager
         disconnectMonitor = DisconnectMonitor();
 
         /* TODO: Fill out registered list. */
+    }
+
+    public void Dispose()
+    {
+        /* Dispose all targets. */
+        foreach (var target in targets.Values)
+            target.Dispose();
+        
+        /* Dispose all providers. */
+        foreach (var provider in providers)
+            provider.Dispose();
     }
     
     private async Task DisconnectMonitor()
@@ -103,7 +113,6 @@ public class TargetManagerImpl : ITargetManager
         {
             /* NOTE: this MUST not be done under the lock. */
             providers.ForEach(p => p.BeginTargetHotplug());
-            isDiscoveryActive = true;
         }
         else
         {
@@ -154,9 +163,7 @@ public class TargetManagerImpl : ITargetManager
         /* If this was the last observer, stop discovery. */
         if (discoveryObservers.Count == 0)
         {
-            foreach (var p in providers)
-                await p.EndTargetHotplug();
-            isDiscoveryActive = false;
+            providers.ForEach(p => p.EndTargetHotplug());
         }
     }
 
@@ -274,20 +281,27 @@ public class TargetManagerImpl : ITargetManager
 
     public async Task DisconnectTargetAsync(Target.Target target)
     {
-        /* Call disconnect. */
-        await target.DisconnectAsync();
-        
-        /* Remove the target from our dict. */
-        /* Do nothing if it's not an active conn. */
-        if (!targets.Remove(target.Info.SerialNumber))
-            return;
-        
-        /* Send a disconnect event to all listeners. */
-        using (var l = await AsyncLockHolder.EnterAsync(targetEvLock))
-            targetEvCallbacks.ForEach(c => c.OnNext(new TargetEvent(target.Info, TargetEventType.Disconnected)));
+        /* Grab its serial number. */
+        var info = target.Info;
         
         /* Dispose the target. */
         target.Dispose();
+
+        if (info != null)
+        {
+            /* Remove the target from our dict. */
+            /* Do nothing if it's not an active conn. */
+            if (!targets.Remove(info.SerialNumber))
+                return;
+        
+            /* Update status. */
+            info.Status = TargetStatus.Disconnected;
+            
+            /* Send a disconnect event to all listeners. */
+            using (var l = await AsyncLockHolder.EnterAsync(targetEvLock))
+                targetEvCallbacks.ForEach(c => c.OnNext(new TargetEvent(info, TargetEventType.Disconnected)));
+
+        }
     }
 
     public async Task<Target.Target?> GetTargetAsync(string serialNumber)

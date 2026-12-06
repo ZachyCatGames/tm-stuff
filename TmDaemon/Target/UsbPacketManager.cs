@@ -52,16 +52,12 @@ public class UsbPacketManager : IPacketManager
 
     public void Dispose()
     {
-        /* Dispose the USB Interface. */
-        if (usbIf != null)
-            usbIf.Dispose();
-    }
-    
-    public async Task DisconnectAsync()
-    {
-        /* Stop send and recv threads. */
+        /* Stop send and recv threads if needed. */
         if (this.usbIf != null)
-            await StopThreadsAsync();
+        {
+            StopThreads();
+            this.usbIf.Dispose();
+        }
         
         /* Tell our parent that we're done. */
         parent.NotifyClose(this);
@@ -127,7 +123,7 @@ public class UsbPacketManager : IPacketManager
             threadCts.Cancel();
         }
 
-        /* If the other thread already took care of things, do nothing. */
+        /* Peform cleanup on the last thread. */
         if (this.curAbruptThreadCount != abruptThreadCount)
             return;
         
@@ -166,16 +162,16 @@ public class UsbPacketManager : IPacketManager
         return this.usbIf.Write(buf, Packets.Packet.HeaderSize, pkt.dataSize, out int dataSize);
     }
 
-    private async Task StopThreadsAsync()
+    private void StopThreads()
     {
         /* Cancel current transfers. */
         Debug.Assert(this.usbIf != null);
-        await this.threadCts.CancelAsync();
+        this.threadCts.CancelAsync();
         this.usbIf.Cancel();
         
         /* Wait for both threads to exit. */
-        await this.cancelSem.WaitAsync();
-        await this.cancelSem.WaitAsync();
+        this.cancelSem.Wait();
+        this.cancelSem.Wait();
         
         /* Join them. */
         this.recvThread.Join();

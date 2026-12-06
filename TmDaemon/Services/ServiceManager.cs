@@ -4,7 +4,7 @@ using Test.Packets;
 
 namespace Test.Services;
 
-public class ServiceManager
+public class ServiceManager : IDisposable
 {
     public const int SendPacketsCountMax = 20;
     public const int RecvPacketsCountMax = 20;
@@ -23,9 +23,6 @@ public class ServiceManager
     private readonly Channel<Packet>    sendQueue = Channel.CreateUnbounded<Packet>();
     private readonly Thread             workThread;
     private readonly Channel<WorkerCmd> cmdQueue = Channel.CreateUnbounded<WorkerCmd>();
-    //private readonly PacketQueue    packetQueue = new (SendPacketsCountMax + RecvPacketsCountMax);
-    
-    private readonly SemaphoreSlim cancelTasksSem = new(0);
 
     public bool InitiateLock { get; set; }
 
@@ -116,7 +113,7 @@ public class ServiceManager
         this.workThread.Start();
     }
     
-    public void Finalize()
+    public void Dispose()
     {
         /* Notify the worker that we're done. */
         this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.Close));
@@ -134,12 +131,7 @@ public class ServiceManager
         task.StartImpl();
     }
 
-    public async Task CancelAllTasksAsync()
-    {
-        //cancelTasksSem = new(0);
-        this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.CancelAllTasks));
-        await this.cancelTasksSem.WaitAsync();
-    }
+    public void CancelAllTasks() => this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.CancelAllTasks));
     
     /* Packet allocators. */
     public Packet AllocRecvPacket()
@@ -224,7 +216,6 @@ public class ServiceManager
                     break;
                 case CmdType.CancelAllTasks:
                     CancelAllTasksImpl();
-                    this.cancelTasksSem.Release();
                     break;
                 case CmdType.Close:
                     done = true;

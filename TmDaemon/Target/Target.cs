@@ -129,12 +129,33 @@ public class Target : IDisposable
         Debug.Assert(this.Info != null);
         this.Info.Status = TargetStatus.Connected;
     }
+    
+    public AsyncLockHolder AcquireLock() =>  AsyncLockHolder.Enter(this.asyncLock);
 
+    public Task<AsyncLockHolder> AcquireLockAsync() => AsyncLockHolder.EnterAsync(this.asyncLock);
+    
     public void Dispose()
     {
-        //CloseAsync().Wait();
+        using var l = AcquireLock();
+        
+        /* Lock out new tasks. */
+        this.serviceManager.InitiateLock = true;
+        
+        /* Finalize service manager. */
+        this.serviceManager.CancelAllTasks();
+        this.serviceManager.Dispose();
+        
+        /* Tear down the packet manager. */
         this.packetManager.Dispose();
         
+        /* Cancel any port event observers. */
+        foreach (var ctx in this.clientContexts.Values)
+            ctx.Cancel();
+        
+        /* Update our status to disconnected. */
+        //Debug.Assert(this.Info != null);
+        //this.Info.Status = TargetStatus.Disconnected;
+
         /* Finalize the file manager. */
         this.hostfsManager.Dispose();
         
@@ -142,69 +163,8 @@ public class Target : IDisposable
         this.htcsManager.Dispose();
     }
 
-    public AsyncLockHolder AcquireLock() =>  AsyncLockHolder.Enter(this.asyncLock);
-
-    public Task<AsyncLockHolder> AcquireLockAsync() => AsyncLockHolder.EnterAsync(this.asyncLock);
-    
-    private void DisconnectUnsafe()
-    {
-        /* Lock out new tasks. */
-        this.serviceManager.InitiateLock = true;
-        
-        /* Finalize service manager. */
-        this.serviceManager.CancelAllTasksAsync().Wait();
-        this.serviceManager.Finalize();
-        
-        /* Tear down the packet manager. */
-        this.packetManager.DisconnectAsync().Wait();
-        
-        /* Cancel any port event observers. */
-        foreach (var ctx in this.clientContexts.Values)
-        {
-            ctx.Cancel();
-        }
-        
-        /* Update our status to disconnected. */
-        Debug.Assert(this.Info != null);
-        this.Info.Status = TargetStatus.Disconnected;
-
-        //Console.WriteLine("{0} disconnected", Info.SerialNumber);
-    }
-    
-    public void Disconnect()
-    {
-        using var l = AcquireLock();
-        DisconnectUnsafe();
-    }
-
-    public async Task DisconnectAsync()
-    {
-        using var l = await AcquireLockAsync();
-        
-        /* Run the disconnect routine in a thread. */
-        var doneSignal =  new SemaphoreSlim(0);
-        var thread = new Thread(async () =>
-        {
-            /* Disconnect from the target. */
-            DisconnectUnsafe();
-
-            /* Signal that we've finished. */
-            doneSignal.Release();
-        });
-        thread.Start();
-
-        /* Wait for it to finish. */
-        await doneSignal.WaitAsync();
-
-        /* Join it. */
-        thread.Join();
-    }
-
     private async Task OnSuspend()
     {
-        /* Notify pm service. */
-        await this.pmService.NotifyResumed();
-        
         /* Tag ourself as suspended. */
         Debug.Assert(this.Info != null);
         this.Info.Status = TargetStatus.Asleep;
@@ -228,9 +188,6 @@ public class Target : IDisposable
         }
         
         Console.WriteLine("[target] resumed");
-        
-        /* Tag ourself as awake/connected. */
-        //this.Info.Status = TargetStatus.Connected;
     }
 
     public async Task<int> InitializeClientContext(UInt64 flags)
@@ -243,7 +200,10 @@ public class Target : IDisposable
         
         /* Register HTCS callback. */
         if ((flags & TargetContextFlags.HTCS) != 0)
+        {
+            Debug.Assert(ctx.HtcsContext != null);
             await this.htcsManager.RegisterEventCallbackAsync(ctx.HtcsContext);
+        }
         
         /* Register the client context. */
         using (var h = await this.AcquireLockAsync())
@@ -310,6 +270,4 @@ public class Target : IDisposable
     {
         return this.packetManager;
     }
-
-    public void NotifyAbruptClose() => parent.NotifyAbruptDisconnectEvent(this);
 }

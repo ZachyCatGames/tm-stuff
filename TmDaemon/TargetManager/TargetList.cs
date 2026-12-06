@@ -1,6 +1,6 @@
 namespace Test.TargetManager;
 
-public class TargetList : List<Target.Target>, IDisposable, IAsyncDisposable
+public class TargetList : List<Target.Target>, IDisposable
 {
     public TargetList() {}
     
@@ -10,17 +10,7 @@ public class TargetList : List<Target.Target>, IDisposable, IAsyncDisposable
     {
         foreach (var target in this)
         {
-            target.Disconnect();
             target.Dispose();
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        foreach (var targ in this)
-        {
-            await targ.DisconnectAsync();
-            targ.Dispose();
         }
     }
 }
