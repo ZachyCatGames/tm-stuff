@@ -64,4 +64,8 @@
         <Generator>MSBuild:Compile</Generator>
       </Protobuf>
     </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\TmLibrary\TmLibrary.csproj" />
+    </ItemGroup>
 </Project>

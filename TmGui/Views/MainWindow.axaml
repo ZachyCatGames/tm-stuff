@@ -31,6 +31,9 @@
                 <ContextMenu>
                     <!-- Is this overcomplicated? maybe -->
                     <MenuItem Header="{Binding TargetList.SelectedTarget.ConnOptionString}" Command="{Binding TargetList.ConnectCommand}"/>
+                    <MenuItem Header="Reboot" Command="{Binding TargetList.SelectedTarget.RebootCommand}"/>
+                    <MenuItem Header="Shutdown" Command="{Binding TargetList.SelectedTarget.ShutdownCommand}"/>
+                    <MenuItem Header="LoadApplication" Command="{Binding TargetList.SelectedTarget.LaunchApplicationCommand}"/>
                 </ContextMenu>
             </ListBox.ContextMenu>
         </TableView>
