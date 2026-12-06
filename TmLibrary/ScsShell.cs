@@ -86,7 +86,9 @@ public class ScsShell : ICommandShell
 
     public async Task<Result> TerminateProcesses()
     {
-        return nn.cs.Result.InvalidCommand();
+        /* Run the command. */
+        var reply = await this.shellClient.DoCommandAsync(nn.cs.CommandType.TerminateProcesses, new byte[0]);
+        return this.GetReplyResult(reply);
     }
 
     public async Task<Result> Reboot()
