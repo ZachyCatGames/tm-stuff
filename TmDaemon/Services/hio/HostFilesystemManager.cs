@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using TmLibrary;
 
 namespace Test.Services.hio;
 
@@ -245,8 +246,6 @@ public class HostFilesystemManager : IDisposable {
     public const int OpenFileCountMax = 256;
     
     private FileDescriptorManager<FsItem> fsItems = new(OpenFileCountMax);
-    private static readonly Regex driveRegex = new Regex("^/[aA-zZ]:/");
-    private static readonly Regex driveRegex2 = new Regex("^[aA-zZ]:/");
     
     private FileItem GetFileItemOrThrowNotFound(int fd)
     {
@@ -265,27 +264,6 @@ public class HostFilesystemManager : IDisposable {
     }
 
     private static bool ItemExists(string path) => FileExists(path) || DirectoryExists(path);
-
-    private static string GetRealPath(string path)
-    {
-        /* Linux doesn't like backslashes in paths (based). */
-        path = path.Replace('\\', '/');
-
-        /*
-         * On linux, pretend that all drives point at root.
-         * I might try doing some drive emulation bs at some point
-         * since linux and win have diff directory structures. But idk.
-         */
-        if (driveRegex.IsMatch(path))
-        {
-            return path.Substring(3);
-        }
-        else if (driveRegex2.IsMatch(path))
-        {
-            return path.Substring(2);
-        }
-        return path;
-    }
     
     public HostFilesystemManager() {}
 
@@ -313,7 +291,7 @@ public class HostFilesystemManager : IDisposable {
 #if HIO_TASK_DEBUG
         Console.WriteLine("[hio] OpenFile: {0}, fd={1}", path, fd);
 #endif
-        var file = new FileItem(fd, GetRealPath(path), mode);
+        var file = new FileItem(fd, PathConversion.HioToHost(path), mode);
         this.fsItems[fd] = file;
         
         return fd;
@@ -333,7 +311,7 @@ public class HostFilesystemManager : IDisposable {
     
     public static void CreateFile(string path, Int64 size)
     {
-        path = GetRealPath(path);
+        path = PathConversion.HioToHost(path);
         Console.WriteLine(path);
         if (ItemExists(path))
             throw new HioException(HioErrorCode.PathAlreadyExists);
@@ -364,7 +342,7 @@ public class HostFilesystemManager : IDisposable {
     
     public static bool FileExists(string path) {
         try {
-            return File.Exists(GetRealPath(path));
+            return File.Exists(PathConversion.HioToHost(path));
         }
         catch (Exception)
         {
@@ -373,7 +351,7 @@ public class HostFilesystemManager : IDisposable {
     }
     
     public static void DeleteFile(string path) {
-        path = GetRealPath(path);
+        path = PathConversion.HioToHost(path);
         if (!FileExists(path))
             throw new HioException(HioErrorCode.PathNotFound);
         
@@ -393,8 +371,8 @@ public class HostFilesystemManager : IDisposable {
     }
     
     public static void RenameFile(string src, string dst) {
-        src = GetRealPath(src);
-        dst = GetRealPath(dst);
+        src = PathConversion.HioToHost(src);
+        dst = PathConversion.HioToHost(dst);
         try
         {
             File.Move(src, dst);
@@ -416,7 +394,7 @@ public class HostFilesystemManager : IDisposable {
     
     int k = -8;
     public static Int32 GetIOType(string path) {
-        path = GetRealPath(path);
+        path = PathConversion.HioToHost(path);
         if (Directory.Exists(path))
             return 0;
         if (File.Exists(path))
@@ -472,7 +450,7 @@ public class HostFilesystemManager : IDisposable {
             throw new HioException(HioErrorCode.AllocationFailed);
         
         /* Open the directory. */
-        var dir = new DirectoryItem(fd, GetRealPath(path), mode);
+        var dir = new DirectoryItem(fd, PathConversion.HioToHost(path), mode);
         
 #if HIO_TASK_DEBUG
         Console.WriteLine("[hio] OpenDirectory: {0}, fd={1}", path, fd);
@@ -493,7 +471,7 @@ public class HostFilesystemManager : IDisposable {
     public static bool DirectoryExists(string path)
     {
         try {
-            return Directory.Exists(GetRealPath(path));
+            return Directory.Exists(PathConversion.HioToHost(path));
         }
         catch (Exception)
         {
@@ -503,7 +481,7 @@ public class HostFilesystemManager : IDisposable {
     
     public static void CreateDirectory(string path)
     {
-        path = GetRealPath(path);
+        path = PathConversion.HioToHost(path);
         if (ItemExists(path))
             throw new HioException(HioErrorCode.PathAlreadyExists);
         try {
@@ -518,7 +496,7 @@ public class HostFilesystemManager : IDisposable {
     
     public static void DeleteDirectory(string path, bool recursive)
     {
-        path = GetRealPath(path);
+        path = PathConversion.HioToHost(path);
         try
         {
             Directory.Delete(path, recursive);
@@ -539,8 +517,8 @@ public class HostFilesystemManager : IDisposable {
     
     public static void RenameDirectory(string src, string dst)
     {
-        src = GetRealPath(src);
-        dst = GetRealPath(dst);
+        src = PathConversion.HioToHost(src);
+        dst = PathConversion.HioToHost(dst);
         try
         {
             Directory.Move(src, dst);

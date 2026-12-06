@@ -44,7 +44,8 @@ public class ScsShell : ICommandShell
     /* NOTE: Some htc:tenv call fatals w/ an fs error if a non-zero length null str is passed for unknownStr. */
     public async Task<nn.Result> LaunchProgramFromHost(string path, string args, string unknownStr, UInt32 launchFlags)
     {
-        int pathLength    = Encoding.UTF8.GetByteCount(path) ;
+        string adjustedPath = PathConversion.HostToHio(path);
+        int pathLength    = Encoding.UTF8.GetByteCount(adjustedPath);
         int argsLength    = Encoding.UTF8.GetByteCount(args);
         int unkLength     = Encoding.UTF8.GetByteCount(unknownStr);
         int bodyHdrLength = Unsafe.SizeOf<nn.cs.CommandBodyLaunchProgramFromHost>();
@@ -63,9 +64,9 @@ public class ScsShell : ICommandShell
         bodyHdr.unknownStringLength = (uint)unkLength;
         
         /* Write the strings. */
-        Encoding.UTF8.GetBytes(path,       new Span<byte>(buffer, bodyHdrLength,                           pathLength));
-        Encoding.UTF8.GetBytes(args,       new Span<byte>(buffer, bodyHdrLength + pathLength,              argsLength));
-        Encoding.UTF8.GetBytes(unknownStr, new Span<byte>(buffer, bodyHdrLength + pathLength + argsLength, unkLength));
+        Encoding.UTF8.GetBytes(adjustedPath, new Span<byte>(buffer, bodyHdrLength,                           pathLength));
+        Encoding.UTF8.GetBytes(args,         new Span<byte>(buffer, bodyHdrLength + pathLength,              argsLength));
+        Encoding.UTF8.GetBytes(unknownStr,   new Span<byte>(buffer, bodyHdrLength + pathLength + argsLength, unkLength));
 
         /* Run the command. */
         var reply = await this.shellClient.DoCommandAsync(nn.cs.CommandType.LaunchProgramFromHost, buffer);
