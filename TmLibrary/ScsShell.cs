@@ -41,11 +41,12 @@ public class ScsShell : ICommandShell
         return errorHeader.result;
     }
     
+    /* NOTE: Some htc:tenv call fatals w/ an fs error if a non-zero length null str is passed for unknownStr. */
     public async Task<nn.Result> LaunchProgramFromHost(string path, string args, string unknownStr, UInt32 launchFlags)
     {
-        int pathLength    = Encoding.UTF8.GetByteCount(path) + 1;
-        int argsLength    = Encoding.UTF8.GetByteCount(args) + 1;
-        int unkLength     = Encoding.UTF8.GetByteCount(unknownStr) + 1;
+        int pathLength    = Encoding.UTF8.GetByteCount(path) ;
+        int argsLength    = Encoding.UTF8.GetByteCount(args);
+        int unkLength     = Encoding.UTF8.GetByteCount(unknownStr);
         int bodyHdrLength = Unsafe.SizeOf<nn.cs.CommandBodyLaunchProgramFromHost>();
         int bodyLength    = bodyHdrLength + pathLength + argsLength + unkLength;
         
@@ -56,7 +57,7 @@ public class ScsShell : ICommandShell
         Debug.Assert(buffer.Length >= Unsafe.SizeOf<nn.cs.CommandBodyLaunchProgramFromHost>());
         ref var bodyHdr = ref Unsafe.As<byte, nn.cs.CommandBodyLaunchProgramFromHost>(ref buffer[0]);
         bodyHdr.unknown_0x0         = 0;
-        bodyHdr.pathLength          = (uint)bodyLength;
+        bodyHdr.pathLength          = (uint)pathLength;
         bodyHdr.argsLength          = (uint)argsLength;
         bodyHdr.launchFlags         = launchFlags;
         bodyHdr.unknownStringLength = (uint)unkLength;
@@ -65,7 +66,7 @@ public class ScsShell : ICommandShell
         Encoding.UTF8.GetBytes(path,       new Span<byte>(buffer, bodyHdrLength,                           pathLength));
         Encoding.UTF8.GetBytes(args,       new Span<byte>(buffer, bodyHdrLength + pathLength,              argsLength));
         Encoding.UTF8.GetBytes(unknownStr, new Span<byte>(buffer, bodyHdrLength + pathLength + argsLength, unkLength));
-        
+
         /* Run the command. */
         var reply = await this.shellClient.DoCommandAsync(nn.cs.CommandType.LaunchProgramFromHost, buffer);
 
@@ -91,6 +92,8 @@ public class ScsShell : ICommandShell
 
     public async Task<Result> Shutdown()
     {
-        return nn.cs.Result.InvalidCommand();
+        /* Run the command. */
+        var reply = await this.shellClient.DoCommandAsync(nn.cs.CommandType.Shutdown, new byte[0]);
+        return this.GetReplyResult(reply);
     }
 }

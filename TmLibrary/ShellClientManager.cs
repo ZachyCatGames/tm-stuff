@@ -122,7 +122,7 @@ public class ShellClientManager : IDisposable
         {
             /* Assign the current send task. */
             this.currentSendTask       = task;
-            this.currentSendTask.state = CommandTaskState.SendCmd;
+            this.currentSendTask.state = CommandTaskState.SendHeader;
             
             /* Update send info. */
             this.ClearSendPointers(MemoryUtils.AsByteSpan(ref this.currentSendTask.cmd.header).ToArray());
@@ -249,7 +249,7 @@ public class ShellClientManager : IDisposable
                     Debug.WriteLine("[ShellMgr] Sent command header");
                 }
                 
-                if (this.currentSendTask.state == CommandTaskState.SendCmd || this.sendRemaining == 0)
+                if (this.currentSendTask.state == CommandTaskState.SendCmd && this.sendRemaining == 0)
                 {
                     /* Switch to the reply header pending state. */
                     this.currentSendTask.state = CommandTaskState.ReceiveHeader;
