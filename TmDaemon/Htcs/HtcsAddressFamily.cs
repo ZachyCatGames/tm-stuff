@@ -1,4 +1,4 @@
-namespace Test.Services.htcs;
+namespace Test.Htcs;
 
 // What is this?
 public enum HtcsAddressFamily

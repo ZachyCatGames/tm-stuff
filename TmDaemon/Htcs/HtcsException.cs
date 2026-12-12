@@ -1,6 +1,7 @@
 using System.Net.Sockets;
+using Test.Services.htcs;
 
-namespace Test.Services.htcs;
+namespace Test.Htcs;
 
 public class HtcsException : Exception
 {

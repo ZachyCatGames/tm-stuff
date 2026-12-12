@@ -1,3 +1,5 @@
+using Test.Htcs;
+
 namespace Test.Services.htcs;
 
 public class HtcsSocketTask : ServiceTask

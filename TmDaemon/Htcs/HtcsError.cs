@@ -1,6 +1,6 @@
 
 
-namespace Test.Services.htcs;
+namespace Test.Htcs;
 
 public enum ErrorCode {
     HTCS_ENONE         =  0,
