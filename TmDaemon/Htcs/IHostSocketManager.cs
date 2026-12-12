@@ -4,9 +4,11 @@ namespace Test.Htcs;
 
 public interface IHostSocketManager
 {
-    IHostSocket CreatePort();
+    public IHostSocket CreatePort(SockAddrHtcs addr);
 
-    IHostSocket CreateSession(SockAddrHtcs addr);
+    public Task<IHostSocket> CreateSession(SockAddrHtcs addr);
 
-    void RegisterHostPort(SockAddrHtcs addr, IPEndPoint ip);
+    public void RegisterHostPort(SockAddrHtcs addr, IPEndPoint ip);
+
+    public Task Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token);
 }
