@@ -41,6 +41,8 @@ public class TargetSocketManager : IDisposable
     private readonly string peerName;
     
     private readonly List<EventRecorder<PortEvent>> portEvObservers = new();
+
+    public int PortCount => targetPorts.Count;
     
     public TargetSocketManager(IHostSocketManager hostSocketManager, string peerName)
     {
