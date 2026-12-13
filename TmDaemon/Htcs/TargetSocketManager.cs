@@ -37,7 +37,7 @@ public class TargetSocketManager : IDisposable
     private readonly Dictionary<IHostSocket, int> socketFdMap = new();
     private readonly List<SocketInfo> targetSockets = new();
     private readonly List<SocketInfo> targetPorts = new();
-    private readonly SemaphoreSlim socketsLock = new(1);
+    private readonly Lock socketsLock = new();
     private readonly string peerName;
     
     private readonly List<EventRecorder<PortEvent>> portEvObservers = new();
@@ -69,7 +69,7 @@ public class TargetSocketManager : IDisposable
 
     public async Task RegisterEventCallbackAsync(EventRecorder<PortEvent> callback)
     {
-        using var s = await AsyncLockHolder.EnterAsync(this.socketsLock);
+        using var l = socketsLock.EnterScope();
         
         if (this.portEvObservers.Contains(callback))
             return;
@@ -83,18 +83,18 @@ public class TargetSocketManager : IDisposable
     
     public async Task UnregisterEventCallbackAsync(EventRecorder<PortEvent> callback)
     {
-        using var s = await AsyncLockHolder.EnterAsync(this.socketsLock);
+        using var l = socketsLock.EnterScope();
         this.portEvObservers.Remove(callback);
     }
 
     /* I should not be allowed to use one-liners */
     public List<PortInfo> GetPortInfos(int maxCount)
     {
-        using var s = AsyncLockHolder.Enter(this.socketsLock);
+        using var l = socketsLock.EnterScope();
         return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetPortInfo());
     }
 
-    private SocketInfo GetSocketOrThrow(int fd)
+    private SocketInfo GetSocketOrThrowUnsafe(int fd)
     {
         var sock = this.fileDescriptorManager[fd];
         if (sock != null)
@@ -102,13 +102,20 @@ public class TargetSocketManager : IDisposable
         throw new HtcsException(ErrorCode.HTCS_EBADF);
     }
 
-    private void RebindFd(int fd, IHostSocket sock)
+    private SocketInfo GetSocketOrThrow(int fd)
+    {
+        using var l = this.socketsLock.EnterScope();
+        return this.GetSocketOrThrowUnsafe(fd);
+    }
+
+    private SocketInfo RebindFd(int fd, IHostSocket sock)
     {
         var old = this.fileDescriptorManager[fd];
         if (old != null)
         {
             old.socket.Dispose();
             this.fileDescriptorManager[fd].socket = sock;
+            return old;
         }
         else
         {
@@ -116,6 +123,7 @@ public class TargetSocketManager : IDisposable
             this.fileDescriptorManager[fd] = info;
             this.targetSockets.Add(info);
             this.socketFdMap.Add(info.socket, fd);
+            return info;
         }
     }
 
@@ -148,6 +156,8 @@ public class TargetSocketManager : IDisposable
 
     public int CreateSocket()
     {
+        using var l = socketsLock.EnterScope();
+        
         /* Allocate a file descriptor. */
         int fd = this.fileDescriptorManager.AllocateFileDescriptor();
         if (fd < 0)
@@ -168,6 +178,8 @@ public class TargetSocketManager : IDisposable
 
     public void Bind(int fd, SockAddrHtcs addr)
     {
+        using var l = socketsLock.EnterScope();
+        
         /* Is this name already in use? */
         if (this.DoesPortNameExist(addr.portName))
             throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
@@ -176,7 +188,7 @@ public class TargetSocketManager : IDisposable
         var sock = this.GetSocketOrThrow(fd).socket;
         
         /* It must not be unbound. */
-        if (sock.GetPortType() != HostSocketType.Port)
+        if (sock.GetPortType() != HostSocketType.Unbound)
             throw new HtcsException(ErrorCode.HTCS_EINVAL);
         
         /* Create a new port. */
@@ -184,7 +196,11 @@ public class TargetSocketManager : IDisposable
         var port = this.hostSocketManager.CreatePort(addr);
         
         /* Bind it to fd. */
-        this.RebindFd(fd, port);
+        var info =this.RebindFd(fd, port);
+        this.targetPorts.Add(info);
+        
+        /* Notify all listeners of the new port. */
+        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetPortInfo(), Type = PortEventType.Added }));
     }
 
     public void Listen(int fd, int backlogCount)
@@ -199,19 +215,22 @@ public class TargetSocketManager : IDisposable
         
         /* Try to accept a session. */
         var (sessSock, sessInfo) = await socket.socket.AcceptAsync(ct);
-        
-        /* Try to allocate a file descriptor. */
-        int sessFd = this.fileDescriptorManager.AllocateFileDescriptor();
-        if (sessFd < 0)
-        {
-            sessSock.Dispose();
-            throw new HtcsException(ErrorCode.HTCS_EMFILE);
-        }
-        
-        /* Bind to the file desc. */
-        this.RebindFd(sessFd, sessSock);
 
-        return (sessFd, sessInfo);
+        using (var l = socketsLock.EnterScope())
+        {
+            /* Try to allocate a file descriptor. */
+            int sessFd = this.fileDescriptorManager.AllocateFileDescriptor();
+            if (sessFd < 0)
+            {
+                sessSock.Dispose();
+                throw new HtcsException(ErrorCode.HTCS_EMFILE);
+            }
+        
+            /* Bind to the file desc. */
+            this.RebindFd(sessFd, sessSock);
+            
+            return (sessFd, sessInfo);
+        }
     }
 
     public async ValueTask ConnectAsync(int fd, SockAddrHtcs addr, CancellationToken ct)
@@ -266,16 +285,25 @@ public class TargetSocketManager : IDisposable
     public async ValueTask SelectAsync(List<int> readFds, List<int> writeFds, List<int> errorFds, CancellationToken ct)
     {
         /* Convert fd lists to socket lists. */
-        var readSocks  = this.GetSocketListFromFdList(readFds);
-        var writeSocks = this.GetSocketListFromFdList(writeFds);
-        var errorSocks = this.GetSocketListFromFdList(errorFds);
+        List<IHostSocket> readSocks;
+        List<IHostSocket> writeSocks;
+        List<IHostSocket> errorSocks;
+        using (var l = socketsLock.EnterScope())
+        {
+            readSocks  = this.GetSocketListFromFdList(readFds);
+            writeSocks = this.GetSocketListFromFdList(writeFds);
+            errorSocks = this.GetSocketListFromFdList(errorFds);
+        }
 
         /* Call Select on manager. */
         await this.hostSocketManager.Select(readSocks, writeSocks, errorSocks, ct);
         
         /* Update the fd lists. */
-        this.PopulateFdList(readFds, readSocks);
-        this.PopulateFdList(writeFds, writeSocks);
-        this.PopulateFdList(errorFds, errorSocks);
+        using (var l = socketsLock.EnterScope())
+        {
+            this.PopulateFdList(readFds, readSocks);
+            this.PopulateFdList(writeFds, writeSocks);
+            this.PopulateFdList(errorFds, errorSocks);
+        }
     }
 }

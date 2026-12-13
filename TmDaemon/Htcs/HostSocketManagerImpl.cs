@@ -57,6 +57,8 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Register the new session. */
             var sock = this.parent.RegisterSessionImpl(rawSock);
+            
+            
 
             return (sock, sock.GetAddress());
         }
@@ -116,10 +118,11 @@ public class HostSocketManagerImpl : IHostSocketManager
         private readonly Lock sendLock = new();
         private readonly Lock recvLock = new();
 
-        private ErrorCode? curError = null;
-
-        public override bool CanRead  => !this.sendBuffer.IsEmpty; // data available from target
-        public override bool CanWrite => !this.recvBuffer.IsFull; // target has free space
+        private ErrorCode? sendError = null;
+        private ErrorCode? recvError = null;
+        
+        public override bool CanRead  => !this.recvBuffer.IsFull && this.recvError == null; // target has free space
+        public override bool CanWrite => !this.sendBuffer.IsEmpty && this.sendError == null; // data available from target
         public override bool CheckError => false;
         
         public HostSessionSocket(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo) : base(parent, socket, portInfo) {}
@@ -138,8 +141,16 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
-            var l = sendLock.EnterScope();
+            using var l = sendLock.EnterScope();
 
+            /* Check if we hit an error. */
+            if (this.sendQueue.Count == 0 && this.sendError != null)
+            {
+                var err = this.sendError;
+                this.sendError = null;
+                return CreateExceptionTask((ErrorCode)this.sendError);
+            }
+            
             /* Register a send task if we have other jobs or the send buffer is full. */
             if (this.sendQueue.Count > 0 || this.sendBuffer.IsFull)
             {
@@ -170,15 +181,21 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.parent.InterruptWorkerUnsafe();
             
             /* Create + copmlete a task. */
-            var taskSrc = new TaskCompletionSource<int>();
-            taskSrc.SetResult(written);
-            return taskSrc.Task;
+            return this.CreateFinishedTask(written);
         }
 
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
-            var l = recvLock.EnterScope();
+            using var l = recvLock.EnterScope();
 
+            /* Check if we hit an error. */
+            if (this.recvQueue.Count == 0 && this.recvError != null)
+            {
+                var err = this.recvError;
+                this.recvError = null;
+                return CreateExceptionTask((ErrorCode)this.sendError);
+            }
+            
             /* Register a recv task if we have other jobs or the recv buffer is empty. */
             if (this.recvQueue.Count > 0 || this.recvBuffer.IsEmpty)
             {
@@ -209,14 +226,17 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.parent.InterruptWorkerUnsafe();
             
             /* Create + copmlete a task. */
-            var taskSrc = new TaskCompletionSource<int>();
-            taskSrc.SetResult(read);
-            return taskSrc.Task;
+            return this.CreateFinishedTask(read);
+        }
+        
+        public override void SetError(SocketError error)
+        {
+            throw new NotImplementedException();
         }
 
         public void OnSendReady()
         {
-            var l = sendLock.EnterScope();
+            using var l = sendLock.EnterScope();
             
             /* Send data from the send buffer. */
             try
@@ -237,13 +257,20 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
             catch (SocketException e)
             {
-                this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                /* Sometimes Select is cringe and tags a socket as readable when it's not... so ignore this. */
+                if (e.SocketErrorCode == SocketError.WouldBlock)
+                    return;
+                
+                if (this.curSendTask != null)
+                    this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                else
+                    this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
             }
         }
 
         public void OnRecvReady()
         {
-            var l = recvLock.EnterScope();
+            using var l = recvLock.EnterScope();
             
             /* Send data from the send buffer. */
             try
@@ -255,19 +282,21 @@ public class HostSocketManagerImpl : IHostSocketManager
                     this.FinishRecvTask(res);
                 }
                 else
-                    sendBuffer.Read(data => this.Socket.Receive(data));
+                    sendBuffer.Write(data => this.Socket.Receive(data));
             }
             catch (SocketException e)
             {
-                this.FinishRecvTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                /* Sometimes Select is cringe and tags a socket as readable when it's not... so ignore this. */
+                if (e.SocketErrorCode == SocketError.WouldBlock)
+                    return;
+                
+                if (this.curRecvTask != null)
+                    this.FinishRecvTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                else
+                    this.recvError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
             }
         }
-
-        public override void SetError(SocketError err)
-        {
-            
-        }
-
+        
         private void FinishSendTask(int res, HtcsException? e = null)
         {
             Debug.Assert(this.curSendTask != null);
@@ -295,6 +324,20 @@ public class HostSocketManagerImpl : IHostSocketManager
             else
                 this.curRecvTask = null;
         }
+
+        private Task<int> CreateFinishedTask(int res)
+        {
+            var task = new TaskCompletionSource<int>();
+            task.SetResult(res);
+            return task.Task;
+        }
+
+        private Task<int> CreateExceptionTask(ErrorCode error)
+        {
+            var task = new TaskCompletionSource<int>();
+            task.SetException(new HtcsException(error));
+            return task.Task;
+        }
     }
 
     private struct PortCollection
@@ -309,6 +352,7 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private List<HostSocketImplBase> sockets = new();
     private Dictionary<Socket, HostSocketImplBase> socketMap = new();
+    private Lock socketsLock = new();
 
     private Dictionary<string, PortCollection> peerList = new();
 
@@ -321,8 +365,12 @@ public class HostSocketManagerImpl : IHostSocketManager
     
     public HostSocketManagerImpl()
     {
+        /* Start the worker thread. */
         this.workThread = new(WorkThread);
         this.workThread.Start();
+        
+        /* Setup the selecter wake socket. */
+        this.SetupSelectWakeSocket();
     }
 
     public override IHostSocket CreatePort(SockAddrHtcs addr)
@@ -345,20 +393,23 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         /* Create a port object. */
         var port = new HostPortSocket(this, rawSock, info);
-        
-        /* Create an entry for this peer if needed. */
-        if (!this.peerList.TryGetValue(addr.peerName, out var ports))
-        {
-            ports = new PortCollection();
-            this.peerList.Add(addr.peerName, ports);
-        }
-        
-        /* Register the port. */
-        ports.ports.Add(addr.portName, port);
-        this.sockets.Add(port);
-        this.socketMap.Add(port.Socket, port);
 
-        return port;
+        using (var l = socketsLock.EnterScope())
+        {
+            /* Create an entry for this peer if needed. */
+            if (!this.peerList.TryGetValue(addr.peerName, out var ports))
+            {
+                ports = new PortCollection();
+                this.peerList.Add(addr.peerName, ports);
+            }
+        
+            /* Register the port. */
+            //ports.ports.Add(addr.portName, port);
+            this.sockets.Add(port);
+            this.socketMap.Add(port.Socket, port);
+
+            return port;
+        }
     }
 
     public override Task<IHostSocket> CreateSession(SockAddrHtcs addr)
@@ -378,12 +429,14 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private void UnregisterSocketImpl(HostSocketImplBase sock)
     {
+        using var l = this.socketsLock.EnterScope();
         this.sockets.Remove(sock);
         this.socketMap.Remove(sock.Socket);
     }
 
     private void UnregisterPort(HostPortSocket sock)
     {
+        using var l = this.socketsLock.EnterScope();
         this.UnregisterSocketImpl(sock);
         this.peerList.Remove(sock.GetAddress().portName);
     }
@@ -401,10 +454,19 @@ public class HostSocketManagerImpl : IHostSocketManager
             PortName = ""
         };
         
+        /* Make it non-blocking. */
+        rawSock.Blocking = false;
+        
         var sock = new HostSessionSocket(this, rawSock, info);
 
-        sockets.Add(sock);
-        socketMap.Add(rawSock, sock);
+        using (var l = this.socketsLock.EnterScope())
+        {
+            sockets.Add(sock);
+            socketMap.Add(rawSock, sock);
+        }
+        
+        /* Interrupt the work thread. */
+        this.InterruptWorkerUnsafe();
 
         return sock;
     }
@@ -416,52 +478,69 @@ public class HostSocketManagerImpl : IHostSocketManager
         while (true)
         {
             /* Setup the socket lists. */
-            var readList = new List<Socket>();
+            var readList  = new List<Socket>();
             var writeList = new List<Socket>();
             var errorList = new List<Socket>();
-            foreach (var socket in this.sockets)
+            using (var l = this.socketsLock.EnterScope())
             {
-                if (socket.CanRead)
-                    readList.Add(socket.Socket);
-                if (socket.CanWrite)
-                    writeList.Add(socket.Socket);
-                if (socket.CheckError)
-                    errorList.Add(socket.Socket);
+                foreach (var socket in this.sockets)
+                {
+                    if (socket.CanRead)
+                        readList.Add(socket.Socket);
+                    if (socket.CanWrite)
+                        writeList.Add(socket.Socket);
+                    if (socket.CheckError)
+                        errorList.Add(socket.Socket);
+                }
+                
+                /* Add the interrupt socket. */
+                errorList.Add(this.selectWakeSocket);
             }
-        
-            /* Add the interrupt socket. */
-            errorList.Add(this.selectWakeSocket);
         
             /* Wait for smth to happen. */
-            Socket.Select(readList, writeList, errorList, -1);
-
-            foreach (var sock in errorList)
+            try
             {
-                /* TODO */
+                Socket.Select(readList, writeList, errorList, -1);
+            }
+            catch (ObjectDisposedException)
+            {
+                this.SetupSelectWakeSocket();
             }
             
-            /* Perform any receives. */
-            foreach (var sock in readList)
+
+            using (var l = this.socketsLock.EnterScope())
             {
-                if (!this.socketMap.TryGetValue(sock, out var sockBase))
-                    continue;
-
-                Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
-
-                var sockSess = (HostSessionSocket)sockBase;
-                sockSess.OnRecvReady();
-            }
+                foreach (var sock in errorList)
+                {
+                    if (sock == this.selectWakeSocket)
+                    {
+                        this.SetupSelectWakeSocket();
+                    }
+                }
             
-            /* Perform any sends. */
-            foreach (var sock in writeList)
-            {
-                if (!this.socketMap.TryGetValue(sock, out var sockBase))
-                    continue;
+                /* Perform any receives. */
+                foreach (var sock in readList)
+                {
+                    if (!this.socketMap.TryGetValue(sock, out var sockBase))
+                        continue;
 
-                Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
+                    Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
 
-                var sockSess = (HostSessionSocket)sockBase;
-                sockSess.OnSendReady();
+                    var sockSess = (HostSessionSocket)sockBase;
+                    sockSess.OnRecvReady();
+                }
+            
+                /* Perform any sends. */
+                foreach (var sock in writeList)
+                {
+                    if (!this.socketMap.TryGetValue(sock, out var sockBase))
+                        continue;
+
+                    Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
+
+                    var sockSess = (HostSessionSocket)sockBase;
+                    sockSess.OnSendReady();
+                }
             }
         }
     }
