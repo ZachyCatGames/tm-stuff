@@ -369,7 +369,8 @@ public class HostSocketManagerImpl : IHostSocketManager
                 }
 
                 /* Try writing more into the send buffer. */
-                sent += this.CopyBufferToSendBuffer(this.curSendTask.buffer);
+                if (this.curSendTask.buffer.Count > 0)
+                    sent += this.CopyBufferToSendBuffer(this.curSendTask.buffer);
             
                 if (sent != 0)
                     this.FinishSendTask(sent);
@@ -390,8 +391,9 @@ public class HostSocketManagerImpl : IHostSocketManager
                     int res = this.Socket.Receive(this.curRecvTask.buffer);
                     this.FinishRecvTask(res);
                 }
-                else
-                    recvBuffer.Write(data => this.Socket.Receive(data));
+                
+                /* Try to receive data into the recv buffer. */
+                recvBuffer.Write(data => this.Socket.Receive(data));
             }
             catch (SocketException e)
             {
