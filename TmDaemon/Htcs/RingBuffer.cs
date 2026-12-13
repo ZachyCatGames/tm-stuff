@@ -11,6 +11,9 @@ public class RingBuffer
     public int Free => this.Size - this.used;
     public int Used => this.used;
 
+    public bool IsEmpty => this.Used == 0;
+    public bool IsFull => this.Free == 0;
+
     public delegate int Reader(ArraySegment<byte> buffer);
 
     public delegate int Writer(ArraySegment<byte> buffer);

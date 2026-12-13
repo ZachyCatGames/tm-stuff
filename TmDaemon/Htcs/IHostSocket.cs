@@ -2,16 +2,18 @@ using Test.htcs;
 
 namespace Test.Htcs;
 
-public interface IHostSocket : IDisposable
+public abstract class IHostSocket : IDisposable
 {
-    public HostSocketType GetPortType();
+    public abstract void Dispose();
 
-    public PortInfo GetPortInfo();
+    public abstract HostSocketType GetPortType();
 
-    public Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token);
+    public abstract PortInfo GetPortInfo();
+
+    public abstract Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token);
     
-    public void Listen();
+    public abstract void Listen();
 
-    public ValueTask<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token);
-    public ValueTask<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token);
+    public abstract Task<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token);
+    public abstract Task<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token);
 }

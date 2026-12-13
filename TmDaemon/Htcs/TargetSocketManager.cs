@@ -6,18 +6,18 @@ public class TargetSocketManager
 {
     private class UnboundSocket : IHostSocket
     {
-        public void Dispose() {}
+        public override void Dispose() {}
         
-        public HostSocketType GetPortType() => HostSocketType.Unbound;
+        public override HostSocketType GetPortType() => HostSocketType.Unbound;
 
-        public PortInfo GetPortInfo() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override PortInfo GetPortInfo() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         
-        public Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
-        public void Listen() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override void Listen() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-        public ValueTask<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
-        public ValueTask<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     }
     
     private readonly IHostSocketManager hostSocketManager;
