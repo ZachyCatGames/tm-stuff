@@ -4,8 +4,8 @@ namespace Test.Services.htcs;
 
 public class HtcsBindTask : ServiceTask
 {
-    HtcsSocketManager htcsManager;
-    public HtcsBindTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Bind, taskId, 0)
+    private TargetSocketManager htcsManager;
+    public HtcsBindTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Bind, taskId, 0)
     {
         this.htcsManager = manager;
     }
@@ -42,7 +42,7 @@ public class HtcsBindTask : ServiceTask
         }
 
 #if HTCS_TASK_DEBUG
-        Console.WriteLine("[htcs] Bind res = {0}", retval);
+        Console.WriteLine("[htcs] Bind res = {0}, {1}", retval, result);
 #endif
 
         /* Allocate a reply packet. */

@@ -4,8 +4,8 @@ namespace Test.Services.htcs;
 
 public class HtcsRecvTask : ServiceTask
 {
-    HtcsSocketManager htcsManager;
-    public HtcsRecvTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Recv, taskId, 0)
+    private TargetSocketManager htcsManager;
+    public HtcsRecvTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Recv, taskId, 0)
     {
         this.htcsManager = manager;
     }
@@ -40,7 +40,7 @@ public class HtcsRecvTask : ServiceTask
             Int32 retval = 0;
             try
             {
-                retval = await this.htcsManager.RecvPacketAsync(fd, buf, flags, GetCancelToken());
+                retval = await this.htcsManager.RecvAsync(fd, buf, flags, GetCancelToken());
             }
             catch (HtcsException excpt)
             {

@@ -7,6 +7,7 @@ using LibUsbDotNet.LibUsb;
 using Test.Packets;
 using Test.Services;
 using Test.Target;
+using Test.Htcs;
 
 namespace Test.TargetManager;
 
@@ -121,7 +122,8 @@ public class UsbTargetProvider : ITargetProvider
 
     private const int TmipcBcidVersionCurrent = 96;
 
-    private ITargetManager parent;
+    private ITargetManager     parent;
+    private IHostSocketManager socketManager;
 
     private SemaphoreSlim asyncLock = new(1);
 
@@ -136,9 +138,10 @@ public class UsbTargetProvider : ITargetProvider
     private readonly Dictionary<string, (TargetInfo, string)> attachedBySerial = new();
     private bool discoveryEnabled = false;
 
-    public UsbTargetProvider(ITargetManager parent)
+    public UsbTargetProvider(ITargetManager parent, IHostSocketManager socketManager)
     {
-        this.parent = parent;
+        this.parent        = parent;
+        this.socketManager = socketManager;
         
         /* Setup USB Context */
         this.context = new UsbContext();
@@ -252,7 +255,7 @@ public class UsbTargetProvider : ITargetProvider
             Target.Target targ;
             try
             {
-                targ = new(this.parent, srvMgr, pktMgr, targInfo);
+                targ = new(this.parent, this.socketManager, srvMgr, pktMgr, targInfo);
             }
             catch (Exception e)
             {

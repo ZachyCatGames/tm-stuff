@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.AccessControl;
 using Test.htcs;
+using Test.Htcs;
 using Test.Services;
 using Test.Services.dbg;
 using Test.Services.env;
@@ -40,8 +41,8 @@ public class Target : IDisposable
 
     private readonly HostFilesystemManager hostfsManager;
 
-    private readonly HostPortManager   hostPortManager;
-    private readonly HtcsSocketManager htcsManager;
+    private readonly IHostSocketManager  hostSocketManager;
+    private readonly TargetSocketManager targetSocketManager;
 
     private readonly HostHtcsService        htcsService;
     private readonly HostIOService          hioService;
@@ -91,7 +92,7 @@ public class Target : IDisposable
         this.pmService.NotifyPrepDone();
     }
     
-    public Target(ITargetManager parent, ServiceManager serviceManager, IPacketManager packetManager, TargetInfo info)
+    public Target(ITargetManager parent, IHostSocketManager sockManager, ServiceManager serviceManager, IPacketManager packetManager, TargetInfo info)
     {
         this.parent = parent;
         
@@ -102,12 +103,12 @@ public class Target : IDisposable
         this.Info = info;
         
         /* Setup hio and htcs managers. */
-        this.hostfsManager   = new HostFilesystemManager();
-        this.hostPortManager = new HostPortManager();
-        this.htcsManager     = new HtcsSocketManager(this.hostPortManager);
+        this.hostfsManager       = new HostFilesystemManager();
+        this.hostSocketManager   = sockManager;
+        this.targetSocketManager = new TargetSocketManager(this.hostSocketManager, this.Info.SerialNumber);
         
         /* Create services. */
-        this.htcsService   = new HostHtcsService(serviceManager, this.htcsManager);
+        this.htcsService   = new HostHtcsService(serviceManager, this.targetSocketManager);
         this.hioService    = new HostIOService(serviceManager, this.hostfsManager);
         this.hioDirService = new HostDirectoryIOService(serviceManager, this.hostfsManager);
         this.envService    = new HostEnvService(serviceManager);
@@ -160,7 +161,7 @@ public class Target : IDisposable
         this.hostfsManager.Dispose();
         
         /* Finalize the htcs socket manager. */
-        this.htcsManager.Dispose();
+        this.targetSocketManager.Dispose();
     }
 
     private async Task OnSuspend()
@@ -202,7 +203,7 @@ public class Target : IDisposable
         if ((flags & TargetContextFlags.HTCS) != 0)
         {
             Debug.Assert(ctx.HtcsContext != null);
-            await this.htcsManager.RegisterEventCallbackAsync(ctx.HtcsContext);
+            await this.targetSocketManager.RegisterEventCallbackAsync(ctx.HtcsContext);
         }
         
         /* Register the client context. */
@@ -224,7 +225,7 @@ public class Target : IDisposable
         
         /* Unregister our callback. */
         if ((ctx.Flags & TargetContextFlags.HTCS) != 0)
-            await this.htcsManager.UnregisterEventCallbackAsync(ctx.HtcsContext);
+            await this.targetSocketManager.UnregisterEventCallbackAsync(ctx.HtcsContext);
         
         /* Cancel any push/pop operation. */
         ctx.Cancel();
@@ -232,11 +233,11 @@ public class Target : IDisposable
         return TargetResult.Success;
     }
 
-    public PortInfo? QueryHtcsPortByName(string portName) => this.htcsManager.GetPortInfoByName(portName);
+    public PortInfo? QueryHtcsPortByName(string portName) => this.targetSocketManager.GetPortInfoByName(portName);
 
-    public int QueryHtcsPortCount() => this.htcsManager.PortCount;
+    public int QueryHtcsPortCount() => this.targetSocketManager.PortCount;
 
-    public List<PortInfo> QueryHtcsPortInfos(int maxCount) => this.htcsManager.GetPortInfos(maxCount);
+    public List<PortInfo> QueryHtcsPortInfos(int maxCount) => this.targetSocketManager.GetPortInfos(maxCount);
 
     public async Task<(TargetResult, PortEvent?)> GetHtcsPortUpdateAsync(int contextId, CancellationToken cancelToken)
     {

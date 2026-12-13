@@ -4,8 +4,8 @@ namespace Test.Services.htcs;
 
 public class HtcsCloseTask : ServiceTask
 {
-    HtcsSocketManager htcsManager;
-    public HtcsCloseTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Close, taskId, 0)
+    private TargetSocketManager htcsManager;
+    public HtcsCloseTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Close, taskId, 0)
     {
         this.htcsManager = manager;
     }
@@ -28,7 +28,7 @@ public class HtcsCloseTask : ServiceTask
         Int32 retval = 0;
         try
         {
-            this.htcsManager.CloseSocket(fd);
+            this.htcsManager.Close(fd);
         }
         catch (HtcsException excpt)
         {

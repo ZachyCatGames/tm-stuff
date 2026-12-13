@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Threading.Channels;
+using Test.Htcs;
 using Test.Services.powermanagement;
 using Test.Target;
 
@@ -25,6 +26,8 @@ public class TargetManagerImpl : ITargetManager
     private readonly Task                    disconnectMonitor;
     private readonly Channel<Target.Target>  disconnectTargets = Channel.CreateUnbounded<Target.Target>();
     private readonly CancellationTokenSource disconnectTokenSource = new();
+
+    private readonly HostSocketManagerImpl socketManager = new();
     
     private async Task<TargetInfo> RegisterConnection(Target.Target targ)
     {
@@ -42,7 +45,7 @@ public class TargetManagerImpl : ITargetManager
     public TargetManagerImpl()
     {
         /* Create providers for USB and TICS (TODO). */
-        this.providers.Add(new UsbTargetProvider(this));
+        this.providers.Add(new UsbTargetProvider(this, socketManager));
         
         /* Start the disconnect monitor. */
         disconnectMonitor = DisconnectMonitor();

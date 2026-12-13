@@ -4,8 +4,8 @@ namespace Test.Services.htcs;
 
 public class HtcsAcceptTask : ServiceTask
 {
-    HtcsSocketManager htcsManager;
-    public HtcsAcceptTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Accept, taskId, 0)
+    private TargetSocketManager htcsManager;
+    public HtcsAcceptTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Accept, taskId, 0)
     {
         this.htcsManager = manager;
     }
@@ -48,7 +48,7 @@ public class HtcsAcceptTask : ServiceTask
 
         /* Address -> bytes. */
         byte[] addrBytes;
-        if (retval < 0 && addr is SockAddrHtcs a)
+        if (retval >= 0 && addr is SockAddrHtcs a)
         {
             addrBytes = a.ToBytes();
         }

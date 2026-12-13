@@ -4,8 +4,8 @@ namespace Test.Services.htcs;
 
 public class HtcsListenTask : ServiceTask
 {
-    HtcsSocketManager htcsManager;
-    public HtcsListenTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Listen, taskId, 0)
+    private TargetSocketManager htcsManager;
+    public HtcsListenTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Listen, taskId, 0)
     {
         this.htcsManager = manager;
     }

@@ -1,12 +1,14 @@
+using Test.Htcs;
+
 namespace Test.Services.htcs;
 
 
 public class HostHtcsService : ServiceBase
 {
     const uint ServiceId = 0xB644D830;
-    HtcsSocketManager manager;
+    private TargetSocketManager manager;
 
-    public HostHtcsService(ServiceManager mgr, HtcsSocketManager portMgr) : base(ServiceId, mgr)
+    public HostHtcsService(ServiceManager mgr, TargetSocketManager portMgr) : base(ServiceId, mgr)
     {
         manager = portMgr;
     }

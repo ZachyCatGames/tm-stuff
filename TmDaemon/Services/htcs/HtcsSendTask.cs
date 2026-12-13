@@ -4,10 +4,10 @@ namespace Test.Services.htcs;
 
 public class HtcsSendTask : ServiceTask
 {
-    Int32 sentSoFar;
-    HtcsSocketManager htcsManager;
+    private Int32 sentSoFar;
+    private TargetSocketManager htcsManager;
 
-    public HtcsSendTask(IService parent, HtcsSocketManager manager, uint taskId) : base(parent, TaskType.Send, taskId, 0)
+    public HtcsSendTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Send, taskId, 0)
     {
         this.htcsManager = manager;
     }
@@ -30,7 +30,7 @@ public class HtcsSendTask : ServiceTask
         Int32 retval = 0;
         try
         {
-            retval = await this.htcsManager.SendPacketAsync(fd, buf, flags, GetCancelToken());
+            retval = await this.htcsManager.SendAsync(fd, buf, flags, GetCancelToken());
         }
         catch (HtcsException excpt)
         {
