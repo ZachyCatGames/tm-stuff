@@ -7,10 +7,23 @@ namespace Test.Htcs;
 
 public class HostSocketManagerImpl : IHostSocketManager
 {
+    private class SelectSet
+    {
+        public List<IHostSocket> read      = new();
+        public List<IHostSocket> write     = new();
+        public List<IHostSocket> exception = new();
+        public TaskCompletionSource task   = new();
+        public bool finished               = false;
+    }
+    
     private abstract class HostSocketImplBase : IHostSocket
     {
         protected HostSocketManagerImpl parent;
         private PortInfo portInfo;
+
+        private List<SelectSet> readSets = new();
+        private List<SelectSet> writeSets = new();
+        private List<SelectSet> exceptionSets = new();
         
         public Socket Socket { get; init; }
         
@@ -31,6 +44,35 @@ public class HostSocketManagerImpl : IHostSocketManager
         public SockAddrHtcs GetAddress() => new SockAddrHtcs(HtcsAddressFamily.Htcs, this.portInfo.PeerName, this.portInfo.PortName);
 
         public abstract void SetError(SocketError error);
+
+        public abstract bool IsReadIdle();
+        public abstract bool IsWriteIdle();
+
+        public void RegisterReadSelectSet(SelectSet set)  => this.readSets.Add(set);
+        public void RegisterWriteSelectSet(SelectSet set) => this.writeSets.Add(set);
+        public void RegisterErrorSelectSet(SelectSet set) => this.exceptionSets.Add(set);
+        
+        public void UnregisterReadSelectSet(SelectSet set)  => this.readSets.Remove(set);
+        public void UnregisterWriteSelectSet(SelectSet set) => this.writeSets.Remove(set);
+        public void UnregisterErrorSelectSet(SelectSet set) => this.exceptionSets.Remove(set);
+        
+        public void FinishReadSelectSets() => this.FinishSelectSetsImpl(this.readSets,       x => x.read.Add(this));
+        public void FinishWriteSelectSets() => this.FinishSelectSetsImpl(this.writeSets,     x => x.write.Add(this));
+        public void FinishErrorSelectSets() => this.FinishSelectSetsImpl(this.exceptionSets, x => x.exception.Add(this));
+
+        private delegate void InsertFunc(SelectSet s);
+        private void FinishSelectSetsImpl(List<SelectSet> selectSets, InsertFunc insertFunc)
+        {
+            foreach (var set in selectSets)
+            {
+                insertFunc(set);
+                if (!set.finished)
+                {
+                    set.finished = true;
+                    this.parent.FinishSelectSet(set);
+                }
+            }
+        }
     }
     
     
@@ -69,6 +111,16 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
         public override void SetError(SocketError error)
+        {
+            throw new NotImplementedException();
+        }
+
+        public override bool IsReadIdle()
+        {
+            throw new NotImplementedException();
+        }
+
+        public override bool IsWriteIdle()
         {
             throw new NotImplementedException();
         }
@@ -233,6 +285,16 @@ public class HostSocketManagerImpl : IHostSocketManager
         {
             throw new NotImplementedException();
         }
+        
+        public override bool IsReadIdle()
+        {
+            throw new NotImplementedException();
+        }
+
+        public override bool IsWriteIdle()
+        {
+            throw new NotImplementedException();
+        }
 
         public void OnSendReady()
         {
@@ -350,11 +412,13 @@ public class HostSocketManagerImpl : IHostSocketManager
     private Thread workThread;
     private Socket selectWakeSocket;
 
-    private List<HostSocketImplBase> sockets = new();
-    private Dictionary<Socket, HostSocketImplBase> socketMap = new();
-    private Lock socketsLock = new();
+    private readonly List<HostSocketImplBase> sockets = new();
+    private readonly Dictionary<Socket, HostSocketImplBase> socketMap = new();
+    private readonly Lock socketsLock = new();
 
-    private Dictionary<string, PortCollection> peerList = new();
+    private readonly Dictionary<string, PortCollection> peerList = new();
+
+    private readonly List<SelectSet> finishedSets = new();
 
     private void SetupSelectWakeSocket()
     {
@@ -421,10 +485,55 @@ public class HostSocketManagerImpl : IHostSocketManager
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
-
-    public override Task Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
+    
+    public override async Task Select(List<IHostSocket> readSockets, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
     {
-        throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
+        /* Create a select set. */
+        var set = new SelectSet();
+        
+        var registerImpl = (List<IHostSocket> x, Action<HostSocketImplBase, SelectSet> registerFunc) =>
+        {
+            /* Register the set w/ each socket. */
+            foreach (var sock in x)
+            {
+                var impl = (HostSocketImplBase)sock;
+                registerFunc(impl, set);
+            }
+        };
+
+        /* Register the set with each socket. */
+        using (var l = this.socketsLock.EnterScope())
+        {
+            registerImpl(readSockets,  (impl, set) => impl.RegisterReadSelectSet(set));
+            registerImpl(writeSockets, (impl, set) => impl.RegisterWriteSelectSet(set));
+            registerImpl(errorSockets, (impl, set) => impl.RegisterErrorSelectSet(set));
+        }
+        
+        /* Wait for the task to be signaled. */
+        await set.task.Task;
+
+        var unregisterImpl = (List<IHostSocket> socks, List<IHostSocket> newSocks, Action<HostSocketImplBase, SelectSet> unregisterFunc) =>
+        {
+            /* Unregister the set. */
+            foreach (var sock in socks)
+            {
+                var impl = (HostSocketImplBase)sock;
+                unregisterFunc(impl, set);
+            }
+            
+            /* Clear the socket list and copy the new list. */
+            socks.Clear();
+            socks.AddRange(newSocks);
+            newSocks.Clear();
+        };
+        
+        /* Unregister the set with each socket and copy the results to the input lists. */
+        using (var l = this.socketsLock.EnterScope())
+        {
+            unregisterImpl(readSockets,  set.read,      (impl, set) => impl.UnregisterReadSelectSet(set));
+            unregisterImpl(writeSockets, set.write,     (impl, set) => impl.UnregisterWriteSelectSet(set));
+            unregisterImpl(errorSockets, set.exception, (impl, set) => impl.UnregisterErrorSelectSet(set));
+        }
     }
 
     private void UnregisterSocketImpl(HostSocketImplBase sock)
@@ -440,6 +549,8 @@ public class HostSocketManagerImpl : IHostSocketManager
         this.UnregisterSocketImpl(sock);
         this.peerList.Remove(sock.GetAddress().portName);
     }
+
+    private void FinishSelectSet(SelectSet set) => this.finishedSets.Add(set);
 
     private void UnregisterSession(HostSessionSocket sock) => this.UnregisterSocketImpl(sock);
     
@@ -515,7 +626,13 @@ public class HostSocketManagerImpl : IHostSocketManager
                     if (sock == this.selectWakeSocket)
                     {
                         this.SetupSelectWakeSocket();
+                        continue;
                     }
+                    
+                    if (!this.socketMap.TryGetValue(sock, out var sockBase))
+                        continue;
+                    
+                    sockBase.FinishErrorSelectSets();
                 }
             
                 /* Perform any receives. */
@@ -524,8 +641,9 @@ public class HostSocketManagerImpl : IHostSocketManager
                     if (!this.socketMap.TryGetValue(sock, out var sockBase))
                         continue;
 
-                    Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
-
+                    if (sockBase.IsReadIdle())
+                        sockBase.FinishReadSelectSets();
+                    
                     var sockSess = (HostSessionSocket)sockBase;
                     sockSess.OnRecvReady();
                 }
@@ -536,11 +654,21 @@ public class HostSocketManagerImpl : IHostSocketManager
                     if (!this.socketMap.TryGetValue(sock, out var sockBase))
                         continue;
 
+                    if (sockBase.IsWriteIdle())
+                        sockBase.FinishWriteSelectSets();
+                    
                     Debug.Assert(sockBase.GetPortType() == HostSocketType.Session);
 
                     var sockSess = (HostSessionSocket)sockBase;
                     sockSess.OnSendReady();
                 }
+                
+                /* Tag any updated select sets as complete. */
+                foreach (var set in this.finishedSets)
+                    set.task.SetResult();
+                
+                /* Clear the finish set list. */
+                this.finishedSets.Clear();
             }
         }
     }
