@@ -12,12 +12,12 @@ public class TargetSocketManager
 
         public override PortInfo GetPortInfo() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         
-        public override Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
-        public override void Listen() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-        public override Task<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
-        public override Task<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     }
     
     private readonly IHostSocketManager hostSocketManager;
@@ -174,7 +174,7 @@ public class TargetSocketManager
     public void Listen(int fd, int backlogCount)
     {
         var sock = this.GetSocketOrThrow(fd);
-        sock.Listen();
+        sock.Listen(backlogCount);
     }
 
     public async ValueTask<(int, SockAddrHtcs)> AcceptAsync(int fd, CancellationToken ct)
@@ -182,7 +182,7 @@ public class TargetSocketManager
         var socket = this.GetSocketOrThrow(fd);
         
         /* Try to accept a session. */
-        var (sessSock, sessInfo) = await socket.Accept(ct);
+        var (sessSock, sessInfo) = await socket.AcceptAsync(ct);
         
         /* Try to allocate a file descriptor. */
         int sessFd = this.fileDescriptorManager.AllocateFileDescriptor();
@@ -204,8 +204,8 @@ public class TargetSocketManager
         var sock = this.GetSocketOrThrow(fd);
         
         /* It must not be unbound. */
-        if (sock.GetPortType() != HostSocketType.Port)
-            throw new HtcsException(ErrorCode.HTCS_EINVAL);
+        if (sock.GetPortType() != HostSocketType.Unbound)
+            throw new HtcsException(ErrorCode.HTCS_EISCONN);
         
         /* Try to create a connection. */
         var sess = await this.hostSocketManager.CreateSession(addr);
@@ -217,13 +217,13 @@ public class TargetSocketManager
     public async ValueTask<int> RecvAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
-        return await sock.Recv(buffer, flags, ct);
+        return await sock.RecvAsync(buffer, flags, ct);
     }
 
     public async ValueTask<int> SendAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
-        return await sock.Send(buffer, flags, ct);
+        return await sock.SendAsync(buffer, flags, ct);
     }
 
     private List<IHostSocket> GetSocketListFromFdList(List<int> fds)

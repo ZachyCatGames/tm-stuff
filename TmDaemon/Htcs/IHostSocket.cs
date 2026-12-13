@@ -10,10 +10,10 @@ public abstract class IHostSocket : IDisposable
 
     public abstract PortInfo GetPortInfo();
 
-    public abstract Task<(IHostSocket, SockAddrHtcs)> Accept(CancellationToken token);
+    public abstract Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token);
     
-    public abstract void Listen();
+    public abstract void Listen(int backlog);
 
-    public abstract Task<int> Send(ArraySegment<byte> buffer, int flags, CancellationToken token);
-    public abstract Task<int> Recv(ArraySegment<byte> buffer, int flags, CancellationToken token);
+    public abstract Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
+    public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
 }
