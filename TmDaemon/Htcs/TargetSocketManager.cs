@@ -2,7 +2,7 @@ using Test.htcs;
 
 namespace Test.Htcs;
 
-public class TargetSocketManager
+public class TargetSocketManager : IDisposable
 {
     private class UnboundSocket : IHostSocket
     {
@@ -19,11 +19,24 @@ public class TargetSocketManager
         public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     }
+
+    private class SocketInfo
+    {
+        public int fd;
+        public IHostSocket socket;
+
+        public SocketInfo(int fd, IHostSocket socket)
+        {
+            this.fd = fd;
+            this.socket = socket;
+        }
+    }
     
     private readonly IHostSocketManager hostSocketManager;
-    private readonly FileDescriptorManager<IHostSocket> fileDescriptorManager = new(100);
+    private readonly FileDescriptorManager<SocketInfo?> fileDescriptorManager = new(100);
     private readonly Dictionary<IHostSocket, int> socketFdMap = new();
-    private readonly List<IHostSocket> targetPorts = new();
+    private readonly List<SocketInfo> targetSockets = new();
+    private readonly List<SocketInfo> targetPorts = new();
     private readonly SemaphoreSlim socketsLock = new(1);
     private readonly string peerName;
     
@@ -34,17 +47,19 @@ public class TargetSocketManager
         this.hostSocketManager = hostSocketManager;
         this.peerName = peerName;
     }
+
+    public void Dispose() => targetSockets.ForEach(x => x.socket.Dispose());
     
     private bool DoesPortNameExist(string portName) => this.FindPortByName(portName) != null;
 
-    private IHostSocket? FindPortByName(string portName) => targetPorts.Find((sock) => sock.GetPortInfo().PortName == portName);
+    private SocketInfo? FindPortByName(string portName) => targetPorts.Find((sock) => sock.socket.GetPortInfo().PortName == portName);
 
     
     public PortInfo? GetPortInfoByName(string portName)
     {
         var port = this.FindPortByName(portName);
         if (port is not null)
-            return port.GetPortInfo();
+            return port?.socket.GetPortInfo();
 
         return null;
     }
@@ -58,7 +73,7 @@ public class TargetSocketManager
             return;
 
         /* Push creation events for all current target ports. */
-        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.GetPortInfo(), Type = PortEventType.Added }));
+        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.socket.GetPortInfo(), Type = PortEventType.Added }));
 
         /* Register the callback. */
         this.portEvObservers.Add(callback);
@@ -74,21 +89,10 @@ public class TargetSocketManager
     public List<PortInfo> GetPortInfos(int maxCount)
     {
         using var s = AsyncLockHolder.Enter(this.socketsLock);
-        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.GetPortInfo());
-    }
-    
-    private void CleanupPortSocket(IHostSocket port)
-    {
-        using var l = AsyncLockHolder.Enter(this.socketsLock);
-        
-        /* Remove it from the port list. */
-        this.targetPorts.Remove(port);
-            
-        /* Send an event to each port even observer. */
-        this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = port.GetPortInfo(), Type = PortEventType.Added }));
+        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetPortInfo());
     }
 
-    private IHostSocket GetSocketOrThrow(int fd)
+    private SocketInfo GetSocketOrThrow(int fd)
     {
         var sock = this.fileDescriptorManager[fd];
         if (sock != null)
@@ -101,12 +105,16 @@ public class TargetSocketManager
         var old = this.fileDescriptorManager[fd];
         if (old != null)
         {
-            this.socketFdMap.Remove(old);
-            old.Dispose();
+            old.socket.Dispose();
+            this.fileDescriptorManager[fd].socket = sock;
         }
-            
-        this.fileDescriptorManager[fd] = sock;
-        this.socketFdMap.Add(sock, fd);
+        else
+        {
+            var info = new SocketInfo(fd, sock);
+            this.fileDescriptorManager[fd] = info;
+            this.targetSockets.Add(info);
+            this.socketFdMap.Add(info.socket, fd);
+        }
     }
 
     private void HandleException(int fd, HtcsException exception)
@@ -114,20 +122,26 @@ public class TargetSocketManager
         /* TODO: Do any error codes require us to close a socket immediately  */
     }
 
-    private void CloseImpl(int fd, IHostSocket sock)
+    private void CloseImpl(int fd, SocketInfo sock)
     {
         /* Remove it from our local port list if it's a port. */
-        if (sock.GetPortType() == HostSocketType.Port)
+        if (sock.socket.GetPortType() == HostSocketType.Port)
         {
             this.targetPorts.Remove(sock);
-            this.socketFdMap.Remove(sock);
+            
+            /* Send an event to each port even observer. */
+            this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = sock.socket.GetPortInfo(), Type = PortEventType.Added }));
         }
         
         /* Deallocate the file descriptor. */
         this.fileDescriptorManager[fd] = null;
         
         /* Dispose the object. */
-        sock.Dispose();
+        sock.socket.Dispose();
+        
+        /* Remove it from other lists. */
+        this.socketFdMap.Remove(sock.socket);
+        this.targetSockets.Remove(sock);
     }
 
     public int CreateSocket()
@@ -157,7 +171,7 @@ public class TargetSocketManager
             throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
         
         /* Find the current socket. */
-        var sock = this.GetSocketOrThrow(fd);
+        var sock = this.GetSocketOrThrow(fd).socket;
         
         /* It must not be unbound. */
         if (sock.GetPortType() != HostSocketType.Port)
@@ -173,7 +187,7 @@ public class TargetSocketManager
 
     public void Listen(int fd, int backlogCount)
     {
-        var sock = this.GetSocketOrThrow(fd);
+        var sock = this.GetSocketOrThrow(fd).socket;
         sock.Listen(backlogCount);
     }
 
@@ -182,7 +196,7 @@ public class TargetSocketManager
         var socket = this.GetSocketOrThrow(fd);
         
         /* Try to accept a session. */
-        var (sessSock, sessInfo) = await socket.AcceptAsync(ct);
+        var (sessSock, sessInfo) = await socket.socket.AcceptAsync(ct);
         
         /* Try to allocate a file descriptor. */
         int sessFd = this.fileDescriptorManager.AllocateFileDescriptor();
@@ -193,7 +207,7 @@ public class TargetSocketManager
         }
         
         /* Bind to the file desc. */
-        this.fileDescriptorManager[sessFd] = sessSock;
+        this.RebindFd(sessFd, sessSock);
 
         return (sessFd, sessInfo);
     }
@@ -204,7 +218,7 @@ public class TargetSocketManager
         var sock = this.GetSocketOrThrow(fd);
         
         /* It must not be unbound. */
-        if (sock.GetPortType() != HostSocketType.Unbound)
+        if (sock.socket.GetPortType() != HostSocketType.Unbound)
             throw new HtcsException(ErrorCode.HTCS_EISCONN);
         
         /* Try to create a connection. */
@@ -217,13 +231,13 @@ public class TargetSocketManager
     public async ValueTask<int> RecvAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
-        return await sock.RecvAsync(buffer, flags, ct);
+        return await sock.socket.RecvAsync(buffer, flags, ct);
     }
 
     public async ValueTask<int> SendAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
-        return await sock.SendAsync(buffer, flags, ct);
+        return await sock.socket.SendAsync(buffer, flags, ct);
     }
 
     private List<IHostSocket> GetSocketListFromFdList(List<int> fds)
@@ -232,7 +246,7 @@ public class TargetSocketManager
         foreach (var fd in fds)
         {
             var sock = this.GetSocketOrThrow(fd);
-            socks.Add(sock);
+            socks.Add(sock.socket);
         }
 
         return socks;

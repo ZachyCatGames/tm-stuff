@@ -5,7 +5,7 @@ using System.Net.Sockets;
 
 namespace Test.Htcs;
 
-public class HostSocketManagerImpl
+public class HostSocketManagerImpl : IHostSocketManager
 {
     private abstract class HostSocketImplBase : IHostSocket
     {
@@ -325,7 +325,7 @@ public class HostSocketManagerImpl
         this.workThread.Start();
     }
 
-    public IHostSocket CreatePort(SockAddrHtcs addr)
+    public override IHostSocket CreatePort(SockAddrHtcs addr)
     {
         /* Create a new socket. */
         var rawSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -361,17 +361,17 @@ public class HostSocketManagerImpl
         return port;
     }
 
-    public Task<IHostSocket> CreateSession(SockAddrHtcs addr)
+    public override Task<IHostSocket> CreateSession(SockAddrHtcs addr)
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
 
-    public void RegisterHostPort(SockAddrHtcs addr, IPEndPoint ip)
+    public override void RegisterHostPort(SockAddrHtcs addr, IPEndPoint ip)
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
 
-    public Task Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
+    public override Task Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
