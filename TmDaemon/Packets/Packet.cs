@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Test.Services;
 using TmLibrary;
@@ -22,6 +23,8 @@ public class Packet
     public TaskType taskType;
     public bool     isInitiate;
     public int dataSize { get; private set; }
+
+    public int BufferRemaining => PacketMaxSize - bufferPos;
 
 
     public Packet(PacketQueue srcQ)
@@ -86,70 +89,68 @@ public class Packet
 
     public int GetWrittenDataSize() => bufferPos - HeaderSize;
 
-    public void Write(bool v)
+    public bool TryWrite<T>(T v) where T : unmanaged
     {
-        BitConverter.GetBytes(v).CopyTo(buffer, bufferPos);
-        bufferPos += 1;
-    }
+        var size = Unsafe.SizeOf<T>();
+        if (size > this.BufferRemaining)
+            return false;
+        
+        ReadOnlySpan<byte> vBytes = MemoryUtils.AsReadOnlyByteSpan(ref v);
+        
+        vBytes.CopyTo(new Span<byte>(this.buffer, this.bufferPos, size));
 
-    public void Write(Int32 v)
-    {
-        BitConverter.GetBytes(v).CopyTo(buffer, bufferPos);
-        bufferPos += 4;
-    }
-
-    public void Write(UInt32 v)
-    {
-        BitConverter.GetBytes(v).CopyTo(buffer, bufferPos);
-        bufferPos += 4;
+        return true;
     }
     
-    public void Write(Int64 v)
+    public void Write<T>(T v) where T : unmanaged
     {
-        BitConverter.GetBytes(v).CopyTo(buffer, bufferPos);
-        bufferPos += 8;
+        var size = Unsafe.SizeOf<T>();
+        if (size > this.BufferRemaining)
+            throw new IndexOutOfRangeException();
+        
+        ReadOnlySpan<byte> vBytes = MemoryUtils.AsReadOnlyByteSpan(ref v);
+        
+        vBytes.CopyTo(new Span<byte>(this.buffer, this.bufferPos, size));
     }
-
-    public void Write(UInt64 v)
-    {
-        BitConverter.GetBytes(v).CopyTo(buffer, bufferPos);
-        bufferPos += 8;
-    }
-
+    
     public void Write(byte[] bytes)
     {
         bytes.CopyTo(buffer, bufferPos);
         bufferPos += bytes.Length;
     }
 
-    public void Read(out bool v)
+    public bool TryRead<T>(out T? v) where T : unmanaged
     {
-        v = BitConverter.ToBoolean(buffer, bufferPos);
-        bufferPos++;
-    }
+        var size = Unsafe.SizeOf<T>();
+        if (size > this.BufferRemaining)
+        {
+            v = null;
+            return false;
+        }
 
-    public void Read(out Int32 v)
-    {
-        v = BitConverter.ToInt32(buffer, bufferPos);
-        bufferPos += 4;
-    }
+        T tmp = new();
+        Span<byte> vBytes = MemoryUtils.AsByteSpan(ref tmp);
 
-    public void Read(out UInt32 v)
-    {
-        v = BitConverter.ToUInt32(buffer, bufferPos);
-        bufferPos += 4;
-    }
+        var bufSpan = new Span<byte>(this.buffer, bufferPos, size);
+        bufSpan.CopyTo(vBytes);
 
-    public void Read(out Int64 v)
-    {
-        v = BitConverter.ToInt64(buffer, bufferPos);
-        bufferPos += 8;
+        v = tmp;
+        return true;
     }
-
-    public void Read(out UInt64 v)
+    
+    public void Read<T>(out T v) where T : unmanaged
     {
-        v = BitConverter.ToUInt64(buffer, bufferPos);
-        bufferPos += 8;
+        var size = Unsafe.SizeOf<T>();
+        if (size > this.BufferRemaining)
+            throw new IndexOutOfRangeException();
+
+        T tmp = new();
+        Span<byte> vBytes = MemoryUtils.AsByteSpan(ref tmp);
+
+        var bufSpan = new Span<byte>(this.buffer, bufferPos, size);
+        bufSpan.CopyTo(vBytes);
+
+        v = tmp;
     }
     
     public string ReadString(int maxLength)
