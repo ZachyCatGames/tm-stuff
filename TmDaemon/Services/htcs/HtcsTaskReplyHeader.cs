@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Test.Services.htcs;
 
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct HtcsTaskReplyHeader
 {
     public int FileDescriptor;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Test.Htcs;
 using Test.Packets;
 
@@ -7,19 +8,31 @@ namespace Test.Services.htcs;
 
 public class HtcsSendTask : ServiceTask
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Request
     {
         public Int32 FileDescriptor;
         public Int32 Flags;
         public Int32 Size;
         public byte IsLast;
+        
+        public Request()
+        {
+            Debug.Assert(Unsafe.SizeOf<Reply>() == 0xD);
+        }
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Reply
     {
         public Int32 ReturnValue;
         public Int32 ErrorCode;
         public Int32 ErrorReturnValue;
+        
+        public Reply()
+        {
+            Debug.Assert(Unsafe.SizeOf<Reply>() == 0xC);
+        }
     }
     
     private Int32 sentSoFar;

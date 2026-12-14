@@ -1,13 +1,22 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Test.Htcs;
 
 namespace Test.Services.htcs;
 
 public class HtcsBindTask : HtcsTaskBase
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Request
     {
         public Int32 FileDescriptor;
         public SockAddrHtcs Address;
+
+        public Request()
+        {
+            Debug.Assert(Unsafe.SizeOf<Request>() == 0x46);
+        }
     }
     
     private TargetSocketManager htcsManager;

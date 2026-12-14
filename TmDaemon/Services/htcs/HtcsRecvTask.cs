@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using LibUsbDotNet;
 using Test.Htcs;
 using Test.Packets;
@@ -6,12 +9,18 @@ namespace Test.Services.htcs;
 
 public class HtcsRecvTask : ServiceTask
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Reply
     {
         public Int32 ReceiveSize;
         public Int32 ReturnValue;
         public Int32 ErrorCode;
         public byte Continue;
+
+        public Reply()
+        {
+            Debug.Assert(Unsafe.SizeOf<Reply>() == 0xD);
+        }
     }
     
     private TargetSocketManager htcsManager;

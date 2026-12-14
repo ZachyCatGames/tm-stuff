@@ -1,13 +1,22 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Test.Htcs;
 
 namespace Test.Services.htcs;
 
 public class HtcsAcceptTask : HtcsTaskBase
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Reply
     {
         public HtcsTaskReplyHeader Header;
         public SockAddrHtcs Address;
+
+        public Reply()
+        {
+            Debug.Assert(Unsafe.SizeOf<Reply>() == 0x4E);
+        }
     }
     
     public HtcsAcceptTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Accept, taskId)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Test.htcs;
 using Test.Htcs;
@@ -9,8 +10,7 @@ using Test.Services.htcs;
 
 namespace Test;
 
-
-
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
 public unsafe struct SockAddrHtcs
 {
     public const int PackedSize = 0x42;
@@ -23,6 +23,8 @@ public unsafe struct SockAddrHtcs
 
     public SockAddrHtcs()
     {
+        Debug.Assert(Unsafe.SizeOf<SockAddrHtcs>() == PackedSize);
+        
         this.Family = HtcsAddressFamily.Htcs;
     }
     
