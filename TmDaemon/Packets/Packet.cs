@@ -99,6 +99,8 @@ public class Packet
         
         vBytes.CopyTo(new Span<byte>(this.buffer, this.bufferPos, size));
 
+        bufferPos += size;
+        
         return true;
     }
     
@@ -111,6 +113,8 @@ public class Packet
         ReadOnlySpan<byte> vBytes = MemoryUtils.AsReadOnlyByteSpan(ref v);
         
         vBytes.CopyTo(new Span<byte>(this.buffer, this.bufferPos, size));
+
+        bufferPos += size;
     }
     
     public void Write(byte[] bytes)
@@ -133,6 +137,8 @@ public class Packet
 
         var bufSpan = new Span<byte>(this.buffer, bufferPos, size);
         bufSpan.CopyTo(vBytes);
+        
+        bufferPos += size;
 
         v = tmp;
         return true;
@@ -151,6 +157,8 @@ public class Packet
         bufSpan.CopyTo(vBytes);
 
         v = tmp;
+        
+        bufferPos += size;
     }
     
     public string ReadString(int maxLength)
