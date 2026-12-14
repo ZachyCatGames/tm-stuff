@@ -486,7 +486,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         this.SetupSelectWakeSocket();
     }
 
-    public override IHostSocket CreatePort(SockAddrHtcs addr)
+    public override IHostSocket CreatePort(ref SockAddrHtcs addr)
     {
         /* Create a new socket. */
         var rawSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -500,8 +500,8 @@ public class HostSocketManagerImpl : IHostSocketManager
         {
             Ip = 0x0100007F,
             Port = (uint)ep.Port,
-            PeerName = addr.peerName,
-            PortName = addr.portName
+            PeerName = addr.GetPeerName(),
+            PortName = addr.GetPortName()
         };
         
         /* Create a port object. */
@@ -510,10 +510,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         using (var l = socketsLock.EnterScope())
         {
             /* Create an entry for this peer if needed. */
-            if (!this.peerList.TryGetValue(addr.peerName, out var ports))
+            if (!this.peerList.TryGetValue(info.PeerName, out var ports))
             {
                 ports = new PortCollection();
-                this.peerList.Add(addr.peerName, ports);
+                this.peerList.Add(info.PortName, ports);
             }
         
             /* Register the port. */
@@ -525,12 +525,12 @@ public class HostSocketManagerImpl : IHostSocketManager
         }
     }
 
-    public override Task<IHostSocket> CreateSession(SockAddrHtcs addr)
+    public override Task<IHostSocket> CreateSession(ref SockAddrHtcs addr)
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
 
-    public override void RegisterHostPort(SockAddrHtcs addr, IPEndPoint ip)
+    public override void RegisterHostPort(ref SockAddrHtcs addr, IPEndPoint ip)
     {
         throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
     }
@@ -640,7 +640,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     {
         using var l = this.socketsLock.EnterScope();
         this.UnregisterSocketImpl(sock);
-        this.peerList.Remove(sock.GetAddress().portName);
+        this.peerList.Remove(sock.GetAddress().GetPortName());
     }
 
     private void FinishSelectSet(SelectSet set) => this.finishedSets.Add(set);

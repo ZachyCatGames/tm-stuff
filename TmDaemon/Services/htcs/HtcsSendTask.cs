@@ -1,9 +1,27 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Test.Htcs;
+using Test.Packets;
 
 namespace Test.Services.htcs;
 
 public class HtcsSendTask : ServiceTask
 {
+    private struct Request
+    {
+        public Int32 FileDescriptor;
+        public Int32 Flags;
+        public Int32 Size;
+        public byte IsLast;
+    }
+
+    private struct Reply
+    {
+        public Int32 ReturnValue;
+        public Int32 ErrorCode;
+        public Int32 ErrorReturnValue;
+    }
+    
     private Int32 sentSoFar;
     private TargetSocketManager htcsManager;
 
@@ -14,27 +32,43 @@ public class HtcsSendTask : ServiceTask
 
     async Task<bool> ProcessImpl(Packets.Packet pkt)
     {
-        /* Parse the packet recv header. */
-        pkt.Read(out int fd);
-        pkt.Read(out int flags);
-        pkt.Read(out int size);
-        pkt.Read(out bool last);
+        /* Parse the packet header. */
+        Request req;
+        int hdrSize = Unsafe.SizeOf<Request>();
+        Debug.Assert(hdrSize == 0xD);
+        try
+        {
+            
+            pkt.Read(out req);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            await this.SendReply(-1, ErrorCode.HTCS_EMSGSIZE);
+            pkt.Release();
+            return true;
+        }
 
-        // TODO: Check size
+        /* Ensure size is within bounds. */
+        if (Packet.DataMaxSize - hdrSize < req.Size)
+        {
+            await this.SendReply(-1, ErrorCode.HTCS_EMSGSIZE);
+            pkt.Release();
+            return true;
+        }
 
         /* Get buffer. */
-        var buf = pkt.GetDataBuffer(0xD, size);
+        var buf = pkt.GetDataBuffer(hdrSize, req.Size);
 
         /* Send the packet to the host socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 retval = 0;
         try
         {
-            retval = await this.htcsManager.SendAsync(fd, buf, flags, GetCancelToken());
+            retval = await this.htcsManager.SendAsync(req.FileDescriptor, buf, req.Flags, GetCancelToken());
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
             retval = -1;
         }
         catch (Exception excpt)
@@ -46,32 +80,11 @@ public class HtcsSendTask : ServiceTask
         this.sentSoFar += retval;
 
         /* End if this is the final packet or we hit an error. */
-        if (last || retval < 0)
+        if (req.IsLast == 0 || retval < 0)
         {
-            /* Error? */
-            int errorRetCode;
-            if (retval < 0)
-            {
-                errorRetCode = -1;
-                this.sentSoFar = -1;
-            }
-            else
-            {
-                errorRetCode = 0;
-            }
-
-            /* Allocate a packet for our response. */
-            Packets.Packet reply = await this.AllocSendPacketAsync();
-
-            /* Setup the packet. */
-            reply.isInitiate = false;
-            reply.Write(this.sentSoFar);
-            reply.Write(result);
-            reply.Write(errorRetCode);
-
-            /* Send the packet to the device. */
-            await this.SendPacketAsync(reply);
-
+            /* Send our reply. */
+            await this.SendReply(retval, result);
+            
             return true;
         }
 
@@ -92,6 +105,22 @@ public class HtcsSendTask : ServiceTask
             /* Release the packet. */
             pkt.Release();
         }
+    }
+
+    private async Task SendReply(Int32 retval, ErrorCode result)
+    {
+        var pkt = await this.AllocSendPacketAsync();
+
+        var reply = new Reply()
+        {
+            ReturnValue = retval,
+            ErrorCode = ResultConversion.HtcsToTmipc(result),
+            ErrorReturnValue = result == ErrorCode.HTCS_ENONE ? 0 : -1
+        };
+        pkt.isInitiate = false;
+        pkt.Write(reply);
+
+        await this.SendPacketAsync(pkt);
     }
 
     protected override Task Run()

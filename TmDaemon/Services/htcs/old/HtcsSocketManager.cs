@@ -39,8 +39,8 @@ public class HtcsSocketManager : IDisposable
         {
             this.fd = fd;
             this.type = HtcsSocketType.None;
-            this.peerName = addr.peerName;
-            this.portName = addr.portName;
+            this.peerName = addr.GetPeerName();
+            this.portName = addr.GetPortName();
         }
 
         public SockAddrHtcs GetAddress()
@@ -320,7 +320,7 @@ public class HtcsSocketManager : IDisposable
     public void Bind(int fd, SockAddrHtcs addr)
     {
         /* Is this name already in use? */
-        if (this.DoesPortNameExist(addr.portName))
+        if (this.DoesPortNameExist(addr.GetPortName()))
             throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
 
         /* Must be a valid socket. */

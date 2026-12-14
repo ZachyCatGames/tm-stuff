@@ -2,10 +2,10 @@ using Test.Htcs;
 
 namespace Test.Services.htcs;
 
-public class HtcsListenTask : ServiceTask
+public class HtcsListenTask : HtcsTaskBase
 {
     private TargetSocketManager htcsManager;
-    public HtcsListenTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Listen, taskId, 0)
+    public HtcsListenTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Listen, taskId)
     {
         this.htcsManager = manager;
     }
@@ -16,8 +16,18 @@ public class HtcsListenTask : ServiceTask
         Packets.Packet pkt = await this.WaitForPacket();
 
         /* Parse the packet. */
-        pkt.Read(out Int32 fd);
-        pkt.Read(out Int32 backlogCount);
+        Int32 fd, backlogCount;
+        try
+        {
+            pkt.Read(out fd);
+            pkt.Read(out backlogCount);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            pkt.Release();
+            await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+            return;
+        }
         pkt.Release();
 
 #if HTCS_TASK_DEBUG
@@ -25,7 +35,7 @@ public class HtcsListenTask : ServiceTask
 #endif
 
         /* Bind the socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 retval = 0;
         try
         {
@@ -33,21 +43,12 @@ public class HtcsListenTask : ServiceTask
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
             retval = -1;
         }
 
-        /* Allocate a reply packet. */
-        var reply = await this.AllocSendPacketAsync();
-
-        /* Setup our reply. */
-        reply.isInitiate = false;
-        reply.Write(fd); // I think these are the same?
-        reply.Write(retval);
-        reply.Write(result);
-
-        /* Send it off. */
-        await this.SendPacketAsync(reply);
+        /* Send our reply. */
+        await this.SendStandardReply(fd, result, retval);
     }
 
 }

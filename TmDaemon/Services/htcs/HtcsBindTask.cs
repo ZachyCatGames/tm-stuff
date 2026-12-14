@@ -2,10 +2,16 @@ using Test.Htcs;
 
 namespace Test.Services.htcs;
 
-public class HtcsBindTask : ServiceTask
+public class HtcsBindTask : HtcsTaskBase
 {
+    private struct Request
+    {
+        public Int32 FileDescriptor;
+        public SockAddrHtcs Address;
+    }
+    
     private TargetSocketManager htcsManager;
-    public HtcsBindTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Bind, taskId, 0)
+    public HtcsBindTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Bind, taskId)
     {
         this.htcsManager = manager;
     }
@@ -16,45 +22,42 @@ public class HtcsBindTask : ServiceTask
         Packets.Packet pkt = await this.WaitForPacket();
 
         /* Parse the packet. */
-        pkt.Read(out Int32 fd);
-        var bs = pkt.Read(SockAddrHtcs.PackedSize);
-        Console.WriteLine(BitConverter.ToString(bs.Array));
-        var addr = SockAddrHtcs.FromBytes(bs);
-        pkt.Release();
+        Request msg;
+        try
+        {
+            pkt.Read(out msg);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            pkt.Release();
+            await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+            return;
+        }
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Bind on fd={0}\n" +
             "\tPort Name: {1}\n" +
-            "\tPeer Name: {2}", fd, addr.portName, addr.peerName);
+            "\tPeer Name: {2}", msg.FileDescriptor, msg.Address.GetPortName(), msg.Address.GetPeerName());
 #endif
 
         /* Bind the socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 retval = 0;
         try
         {
-            this.htcsManager.Bind(fd, addr);
+            this.htcsManager.Bind(msg.FileDescriptor, ref msg.Address);
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
             retval = -1;
         }
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Bind res = {0}, {1}", retval, result);
 #endif
-
-        /* Allocate a reply packet. */
-        var reply = await this.AllocSendPacketAsync();
-
+        
         /* Setup our reply. */
-        reply.isInitiate = false;
-        reply.Write(fd); // I think these are the same?
-        reply.Write(retval);
-        reply.Write(result);
-
-        /* Send it off. */
-        await this.SendPacketAsync(reply);
+        await this.SendStandardReply(msg.FileDescriptor, result, retval);
     }
 }

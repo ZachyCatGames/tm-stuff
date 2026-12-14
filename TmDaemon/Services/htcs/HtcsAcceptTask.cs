@@ -2,13 +2,16 @@ using Test.Htcs;
 
 namespace Test.Services.htcs;
 
-public class HtcsAcceptTask : ServiceTask
+public class HtcsAcceptTask : HtcsTaskBase
 {
-    private TargetSocketManager htcsManager;
-    public HtcsAcceptTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Accept, taskId, 0)
+    private struct Reply
     {
-        this.htcsManager = manager;
+        public HtcsTaskReplyHeader Header;
+        public SockAddrHtcs Address;
     }
+    
+    public HtcsAcceptTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Accept, taskId)
+    { }
 
     protected override async Task Run()
     {
@@ -16,7 +19,19 @@ public class HtcsAcceptTask : ServiceTask
         Packets.Packet pkt = await this.WaitForPacket();
 
         /* Parse the packet. */
-        pkt.Read(out Int32 fd);
+        Int32 fd;
+        try
+        {
+            pkt.Read(out fd);
+        }
+        catch
+        {
+            /* NOTE: Not sending the addr is fine on release fw, but will fail some assets on debug fw. */
+            await this.SendReply(-1, -1, ErrorCode.HTCS_EMSGSIZE, null);
+            pkt.Release();
+            return;
+        }
+        
         pkt.Release();
 
 #if HTCS_TASK_DEBUG
@@ -24,7 +39,7 @@ public class HtcsAcceptTask : ServiceTask
 #endif
 
         /* Accept the socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 retval = 0;
         SockAddrHtcs? addr = null;
         try
@@ -35,7 +50,7 @@ public class HtcsAcceptTask : ServiceTask
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
             retval = -1;
         }
 
@@ -43,26 +58,27 @@ public class HtcsAcceptTask : ServiceTask
         Console.WriteLine("[htcs] Accept res={0}", retval);
 #endif
 
+        /* Send our reply. */
+        await this.SendReply(fd, retval, result, addr);
+    }
+
+    private async Task SendReply(int fd, int retval, ErrorCode result, SockAddrHtcs? addr)
+    {
         /* Allocate a reply packet. */
         var reply = await this.AllocSendPacketAsync();
 
-        /* Address -> bytes. */
-        byte[] addrBytes;
-        if (retval >= 0 && addr is SockAddrHtcs a)
-        {
-            addrBytes = a.ToBytes();
-        }
-        else
-        {
-            addrBytes = new byte[SockAddrHtcs.PackedSize];
-        }
+        /* Allocate an emtpy addres if needed. */
+        if (addr == null)
+            addr = new SockAddrHtcs();
 
         /* Setup our reply. */
         reply.isInitiate = false;
-        reply.Write(fd); // I think these are the same?
-        reply.Write(retval);
-        reply.Write(result);
-        reply.Write(addrBytes);
+        var replyStruct = new Reply()
+        {
+            Header = new HtcsTaskReplyHeader(fd, retval, ResultConversion.HtcsToTmipc(result)),
+            Address = (SockAddrHtcs)addr
+        };
+        reply.Write(replyStruct);
 
         /* Send it off. */
         await this.SendPacketAsync(reply);

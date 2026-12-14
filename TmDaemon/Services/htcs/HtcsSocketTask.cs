@@ -2,10 +2,10 @@ using Test.Htcs;
 
 namespace Test.Services.htcs;
 
-public class HtcsSocketTask : ServiceTask
+public class HtcsSocketTask : HtcsTaskBase
 {
     readonly TargetSocketManager htcsManager;
-    public HtcsSocketTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Socket, taskId, 0)
+    public HtcsSocketTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Socket, taskId)
     {
         this.htcsManager = manager;
     }
@@ -15,8 +15,7 @@ public class HtcsSocketTask : ServiceTask
         /* Receive info packet. */
         Packets.Packet pkt = await this.WaitForPacket();
 
-        /* This should just contain -1..? */
-        pkt.Read(out Int32 fd);
+        /* NOTE: This packet contains what I'm guessing is a fd placeholder? It's not of any use so we'll just ignore it. */
         pkt.Release();
 
 #if HTCS_TASK_DEBUG
@@ -24,7 +23,7 @@ public class HtcsSocketTask : ServiceTask
 #endif
 
         /* Create a new socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 newFd = -1;
         try
         {
@@ -32,25 +31,13 @@ public class HtcsSocketTask : ServiceTask
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
         }
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] CreateSocket fd={0}", newFd);
 #endif
 
-        /* Allocate a reply packet. */
-        var reply = await this.AllocSendPacketAsync();
-
-        /* Setup our reply. */
-        reply.isInitiate = false;
-        reply.Write(newFd); // I think these are the same?
-        reply.Write(newFd);
-        reply.Write(result);
-
-        //var f = File.Open(String.Format("{0}.bin", newFd), FileMode.Create);
-        //f.Write(reply.GetBuffer(), 0, 0xe020);
-
-        /* Send it off. */
-        await this.SendPacketAsync(reply);
+        /* Send our reply. */
+        await this.SendStandardReply(newFd, result, newFd);
     }
 }

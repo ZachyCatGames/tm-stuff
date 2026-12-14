@@ -176,12 +176,12 @@ public class TargetSocketManager : IDisposable
         this.CloseImpl(fd, sock);
     }
 
-    public void Bind(int fd, SockAddrHtcs addr)
+    public void Bind(int fd, ref SockAddrHtcs addr)
     {
         using var l = socketsLock.EnterScope();
         
         /* Is this name already in use? */
-        if (this.DoesPortNameExist(addr.portName))
+        if (this.DoesPortNameExist(addr.GetPortName()))
             throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
         
         /* Find the current socket. */
@@ -192,8 +192,8 @@ public class TargetSocketManager : IDisposable
             throw new HtcsException(ErrorCode.HTCS_EINVAL);
         
         /* Create a new port. */
-        addr.peerName = this.peerName;
-        var port = this.hostSocketManager.CreatePort(addr);
+        addr.AssignPeerName(this.peerName);
+        var port = this.hostSocketManager.CreatePort(ref addr);
         
         /* Bind it to fd. */
         var info =this.RebindFd(fd, port);
@@ -243,7 +243,7 @@ public class TargetSocketManager : IDisposable
             throw new HtcsException(ErrorCode.HTCS_EISCONN);
         
         /* Try to create a connection. */
-        var sess = await this.hostSocketManager.CreateSession(addr);
+        var sess = await this.hostSocketManager.CreateSession(ref addr);
         
         /* Bind it. */
         this.RebindFd(fd, sess);

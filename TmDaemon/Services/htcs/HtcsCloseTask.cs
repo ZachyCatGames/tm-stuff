@@ -2,10 +2,10 @@ using Test.Htcs;
 
 namespace Test.Services.htcs;
 
-public class HtcsCloseTask : ServiceTask
+public class HtcsCloseTask : HtcsTaskBase
 {
     private TargetSocketManager htcsManager;
-    public HtcsCloseTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Close, taskId, 0)
+    public HtcsCloseTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, manager, TaskType.Close, taskId)
     {
         this.htcsManager = manager;
     }
@@ -16,7 +16,17 @@ public class HtcsCloseTask : ServiceTask
         Packets.Packet pkt = await this.WaitForPacket();
 
         /* Parse the packet. */
-        pkt.Read(out Int32 fd);
+        Int32 fd;
+        try
+        {
+            pkt.Read(out fd);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+            pkt.Release();
+            return;
+        }
         pkt.Release();
 
 #if HTCS_TASK_DEBUG
@@ -24,7 +34,7 @@ public class HtcsCloseTask : ServiceTask
 #endif
 
         /* Close the socket. */
-        Int32 result = 0;
+        ErrorCode result = 0;
         Int32 retval = 0;
         try
         {
@@ -32,24 +42,15 @@ public class HtcsCloseTask : ServiceTask
         }
         catch (HtcsException excpt)
         {
-            result = ResultConversion.HtcsToTmipc(excpt.error);
+            result = excpt.error;
             retval = -1;
         }
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Close res = {0}", retval);
 #endif
-
-        /* Allocate a reply packet. */
-        var reply = await this.AllocSendPacketAsync();
-
-        /* Setup our reply. */
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write(retval);
-        reply.Write(result);
-
-        /* Send it off. */
-        await this.SendPacketAsync(reply);
+        
+        /* Send a reply. */
+        await this.SendStandardReply(fd, result, retval);
     }
 }

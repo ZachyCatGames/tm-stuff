@@ -46,7 +46,7 @@ public class HostPortManager
     public ValueTask ConnectAsync(Socket sock, SockAddrHtcs addr, CancellationToken ct)
     {
         /* Find the port. */
-        HostPort? port = this.FindPortByName(addr.portName);
+        HostPort? port = this.FindPortByName(addr.GetPortName());
         if (port == null)
         {
             throw new HtcsException(ErrorCode.HTCS_EADDRNOTAVAIL);

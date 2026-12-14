@@ -1,9 +1,19 @@
+using LibUsbDotNet;
 using Test.Htcs;
+using Test.Packets;
 
 namespace Test.Services.htcs;
 
 public class HtcsRecvTask : ServiceTask
 {
+    private struct Reply
+    {
+        public Int32 ReceiveSize;
+        public Int32 ReturnValue;
+        public Int32 ErrorCode;
+        public byte Continue;
+    }
+    
     private TargetSocketManager htcsManager;
     public HtcsRecvTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Recv, taskId, 0)
     {
@@ -15,10 +25,25 @@ public class HtcsRecvTask : ServiceTask
         /* Receive info packet. */
         Packets.Packet pkt = await this.WaitForPacket();
 
-        pkt.Read(out int fd);
-        pkt.Read(out Int64 remaining);
-        pkt.Read(out int flags);
+        int fd, flags;
+        Int64 remaining;
+        try
+        {
+            /* NOTE: Not using a struct b/c the alignment here is off. */
+            pkt.Read(out fd);
+            pkt.Read(out remaining);
+            pkt.Read(out flags);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            pkt.Release();
 
+            var reply = await this.AllocSendPacketAsync();
+            this.WriteReplyHeader(reply, 0, -1, ErrorCode.HTCS_EMSGSIZE, false);
+            await this.SendPacketAsync(reply);
+            return;
+        }
+        
         /* Release the packet. */
         pkt.Release();
 
@@ -36,7 +61,7 @@ public class HtcsRecvTask : ServiceTask
             var buf = reply.GetDataBuffer(0xD, (int)curSize);
 
             /* Receive a packet from the host socket. */
-            Int32 result = 0;
+            ErrorCode result = 0;
             Int32 retval = 0;
             try
             {
@@ -45,7 +70,7 @@ public class HtcsRecvTask : ServiceTask
             catch (HtcsException excpt)
             {
                 Console.WriteLine(excpt.error);
-                result = ResultConversion.HtcsToTmipc(excpt.error);
+                result = excpt.error;
                 retval = -1;
             }
 
@@ -54,7 +79,7 @@ public class HtcsRecvTask : ServiceTask
             {
                 readSize = 0;
                 errorRetCode = -1;
-                result = 1;
+                //result = 1;
             }
             else
             {
@@ -66,11 +91,7 @@ public class HtcsRecvTask : ServiceTask
             bool last = curSize == remaining;
 
             /* Setup the packet. */
-            reply.isInitiate = false;
-            reply.Write((Int32)curSize); // TODO: nonblocking
-            reply.Write(errorRetCode);
-            reply.Write(result);
-            reply.Write(last);
+            this.WriteReplyHeader(reply, (Int32)curSize, errorRetCode, result, last);
             reply.AdvancePosition(readSize);
 
             /* Send the packet to the device. */
@@ -79,6 +100,19 @@ public class HtcsRecvTask : ServiceTask
             /* Decrement remaining. */
             remaining -= curSize;
         }
+    }
+
+    private void WriteReplyHeader(Packet pkt, Int32 size, Int32 retval, ErrorCode result, bool cont)
+    {
+        pkt.isInitiate = false;
+        var reply = new Reply()
+        {
+            ReceiveSize = size,
+            ReturnValue = retval,
+            ErrorCode = ResultConversion.HtcsToTmipc(result),
+            Continue = (byte)(cont ? 1 : 0)
+        };
+        pkt.Write(reply);
     }
 
     protected override Task Run()
