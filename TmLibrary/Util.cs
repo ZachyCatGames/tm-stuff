@@ -10,7 +10,7 @@ public static class Util
     public static int StrLen(ReadOnlySpan<byte> p)
     {
         int len = 0;
-        while (len < p.Length && p[len] == 0)
+        while (len < p.Length && p[len] != 0)
             len++;
         return len;
     }
