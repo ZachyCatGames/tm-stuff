@@ -88,8 +88,6 @@ public class Target : IDisposable
         
         /* Notify our parent manager. */
         this.parent.NotifyTargetPmTransition(this, trans);
-
-        this.pmService.NotifyPrepDone();
     }
     
     public Target(ITargetManager parent, IHostSocketManager sockManager, ServiceManager serviceManager, IPacketManager packetManager, TargetInfo info)
@@ -179,14 +177,11 @@ public class Target : IDisposable
         Debug.Assert(this.Info != null);
         Debug.Assert(this.Info.Status == TargetStatus.Asleep);
 
+        /* Notify pm service. */
+        this.pmService.NotifyResumed();
+        
         /* Attempt resuming the packet manager. */
         await this.packetManager.NotifyResumeAsync(obj);
-        
-        /* On newer versions we get fancy state change notifs, but on old vers we only get this. */
-        if (pmService.SupportsStateChange)
-        {
-            this.Info.Status = TargetStatus.Connected;
-        }
         
         Console.WriteLine("[target] resumed");
     }

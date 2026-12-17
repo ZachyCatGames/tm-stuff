@@ -20,13 +20,9 @@ public class HostPmService : ServiceBase
             if (parent.SupportsStateChange)
             {
                 /* Forward the state change. */
-                parent.inProgress = true;
                 parent.prevState = parent.curState;
                 parent.curState = (PmState)state;
                 await parent.stateObserver.NotifyStateChange(parent.GetTransition());
-        
-                /* Wait for our parent to signal us. */
-                await parent.prepDoneEv.WaitAsync();
             }
             
             /* Send a reply. */
@@ -46,21 +42,17 @@ public class HostPmService : ServiceBase
             var parent = (HostPmService)this.parent;
 
             Packet msg = await this.WaitForPacket();
-            msg.Read(out int state);
             msg.Release();
 
             if (!parent.SupportsStateChange)
             {
                 /* Emulate modern PmStateChange behavior by sending MinimumAwake + SleepReady. */
-                parent.inProgress = true;
                 parent.prevState = parent.curState;
                 parent.curState = PmState.MinimumAwake;
                 await parent.stateObserver.NotifyStateChange(parent.GetTransition());
-                await parent.prepDoneEv.WaitAsync();
                 parent.prevState = parent.curState;
                 parent.curState = PmState.SleepReady;
                 await parent.stateObserver.NotifyStateChange(parent.GetTransition());
-                await parent.prepDoneEv.WaitAsync();
             }
             
             /* Signal that we're disconnecting due to sleep. */
@@ -76,11 +68,9 @@ public class HostPmService : ServiceBase
     public const UInt32 ServiceId = 0xCC11BCFD;
     
     private readonly IPmObserver stateObserver;
-
-    private readonly SemaphoreSlim prepDoneEv = new(0);
+    
     private PmState curState = PmState.FullAwake;
     private PmState prevState = PmState.FullAwake;
-    private bool    inProgress = false;
     
     public bool SupportsStateChange { get; init; }
     
@@ -88,17 +78,6 @@ public class HostPmService : ServiceBase
     {
         this.stateObserver = observer;
         this.SupportsStateChange = supportsStateChangeEv;
-    }
-
-    public void NotifyPrepDone()
-    {
-        /* Indicate that we're done. */
-        inProgress = false;
-        
-        /* Wake the task so it can tell the target it's eepy time. */
-        prepDoneEv.Release();
-        
-        Console.WriteLine("[pm] new state = {0}", curState);
     }
 
     /* This should be called by TargetManager or TargetProvider on old BCID vers. */
