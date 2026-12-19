@@ -17,6 +17,7 @@ public enum TaskType : ushort
     DeleteFile              = 0x0D,
     RenameFile              = 0x0E,
     GetIOType               = 0x0F,
+    GetFileTimeStamp        = 0x2B,
     
     DirectoryExists         = 0x10,
     OpenDirectory           = 0x11,
@@ -36,17 +37,29 @@ public enum TaskType : ushort
     Listen                  = 0x1E,
     Accept                  = 0x1F,
     Recv                    = 0x20,
+    StartRecv               = 0x5D,
     Send                    = 0x21,
+    SendProgressUpdate      = 0x5B,
     Shutdown                = 0x22,
     Fcntl                   = 0x23,
+    Select                  = 0x60,
+    
+    ControllerRead          = 0x24,
     
     Debug                   = 0x26,
+    WriteMiniCoreDump       = 0x41,
+    FrozenThread            = 0x43,
+    ReadDyingMessage        = 0x5E,
+    
+    BenchmarkReport         = 0x27,
+    Benchmark               = 0x28,
 
     GetVar                  = 0x29,
-
-    GetFileTimeStamp        = 0x2B,
     
     PmSuspend               = 0x2C,
-    
     PmStateChange           = 0x56,
+    
+    AccessSettings          = 0x2D,
+    
+    DumpDiagnosticInfo      = 0x45,
 }

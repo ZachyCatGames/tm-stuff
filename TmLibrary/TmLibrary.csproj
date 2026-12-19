@@ -10,4 +10,8 @@
       <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <ItemGroup>
+      <Folder Include="SocketServer\detail\" />
+    </ItemGroup>
+
 </Project>
