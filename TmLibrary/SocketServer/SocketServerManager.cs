@@ -133,7 +133,7 @@ public class SocketServerManager : IDisposable
                 {
                     if (!this.socketMap.TryGetValue(sock, out var sockBase))
                         continue;
-                    sockBase.OnReadReadyImpl();
+                    sockBase.OnReadReady();
                 }
                 
                 /* Perform any writes. */
@@ -141,7 +141,7 @@ public class SocketServerManager : IDisposable
                 {
                     if (!this.socketMap.TryGetValue(sock, out var sockBase))
                         continue;
-                    sockBase.OnWriteReadyImpl();
+                    sockBase.OnWriteRead();
                 }
                 
                 /* Invoke callbacks. */

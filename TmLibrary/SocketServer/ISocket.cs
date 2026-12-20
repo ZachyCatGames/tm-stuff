@@ -10,6 +10,6 @@ public interface ISocket : IDisposable
     public bool CanWrite { get; }
     public bool CheckError { get; }
 
-    public void OnReadReadyImpl();
-    public void OnWriteReadyImpl();
+    public void OnReadReady();
+    public void OnWriteRead();
 }

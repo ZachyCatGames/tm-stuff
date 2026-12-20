@@ -279,7 +279,7 @@ public class ShellClientManager : IDisposable
             }
         }
     }
-
+    
     private Thread? shellThread;
     
     private readonly List<TargetState> targets = new();

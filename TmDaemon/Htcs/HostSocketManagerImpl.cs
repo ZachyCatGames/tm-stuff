@@ -124,7 +124,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     {
         private int currentlyAccepting = 0;
         
-        public override bool CanRead  => true; // TODO?
+        public override bool CanRead  => this.currentlyAccepting == 0; // TODO?
         public override bool CanWrite => false;
         public override bool CheckError => false;
 
@@ -266,7 +266,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
             
             /* Check whether the buffer was emtpy. */
-            bool wasEmpty = !this.CanRead;
+            bool wasEmpty = this.sendBuffer.IsEmpty;
             
             /* Otherwise, we can send instantly. */
             int written = this.CopyBufferToSendBuffer(buffer);
@@ -305,7 +305,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
             
             /* Check whether the recv buffer is full. */
-            bool wasFull = !this.CanWrite;
+            bool wasFull = this.recvBuffer.IsFull;
             
             /* Otherwise, we can recv instantly. */
             int read = this.recvBuffer.Read(data =>
