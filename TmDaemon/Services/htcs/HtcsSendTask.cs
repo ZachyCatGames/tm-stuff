@@ -18,7 +18,7 @@ public class HtcsSendTask : ServiceTask
         
         public Request()
         {
-            Debug.Assert(Unsafe.SizeOf<Reply>() == 0xD);
+            Debug.Assert(Unsafe.SizeOf<Request>() == 0xD);
         }
     }
 
@@ -57,7 +57,6 @@ public class HtcsSendTask : ServiceTask
         catch (IndexOutOfRangeException)
         {
             await this.SendReply(-1, ErrorCode.HTCS_EMSGSIZE);
-            pkt.Release();
             return true;
         }
 
@@ -65,7 +64,6 @@ public class HtcsSendTask : ServiceTask
         if (Packet.DataMaxSize - hdrSize < req.Size)
         {
             await this.SendReply(-1, ErrorCode.HTCS_EMSGSIZE);
-            pkt.Release();
             return true;
         }
 
@@ -93,7 +91,7 @@ public class HtcsSendTask : ServiceTask
         this.sentSoFar += retval;
 
         /* End if this is the final packet or we hit an error. */
-        if (req.IsLast == 0 || retval < 0)
+        if (req.IsLast != 0 || retval < 0)
         {
             /* Send our reply. */
             await this.SendReply(retval, result);
