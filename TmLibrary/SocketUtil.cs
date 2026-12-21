@@ -17,7 +17,26 @@ public static class SocketUtil
             }
 
             recvd += cur;
-            buffer = buffer[cur..buffer.Count];
+            buffer = buffer[cur..];
+        }
+
+        return recvd;
+    }
+    
+    public static async Task<int> SendExactAsync(Socket socket, ArraySegment<byte> buffer)
+    {
+        int recvd = 0;
+        int target = buffer.Count;
+        while (recvd < target)
+        {
+            int cur = await socket.SendAsync(buffer);
+            if (cur <= 0)
+            {
+                return cur;
+            }
+
+            recvd += cur;
+            buffer = buffer[cur..];
         }
 
         return recvd;
