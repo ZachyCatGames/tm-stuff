@@ -282,7 +282,7 @@ public class TargetSocketManager : IDisposable
         }
     }
     
-    public async ValueTask SelectAsync(List<int> readFds, List<int> writeFds, List<int> errorFds, CancellationToken ct)
+    public async ValueTask<int> SelectAsync(List<int> readFds, List<int> writeFds, List<int> errorFds, CancellationToken ct)
     {
         /* Convert fd lists to socket lists. */
         List<IHostSocket> readSocks;
@@ -296,7 +296,7 @@ public class TargetSocketManager : IDisposable
         }
 
         /* Call Select on manager. */
-        await this.hostSocketManager.Select(readSocks, writeSocks, errorSocks, ct);
+        int count = await this.hostSocketManager.Select(readSocks, writeSocks, errorSocks, ct);
         
         /* Update the fd lists. */
         using (var l = socketsLock.EnterScope())
@@ -305,5 +305,7 @@ public class TargetSocketManager : IDisposable
             this.PopulateFdList(writeFds, writeSocks);
             this.PopulateFdList(errorFds, errorSocks);
         }
+
+        return count;
     }
 }

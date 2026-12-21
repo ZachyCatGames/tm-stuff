@@ -132,7 +132,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         public override void Dispose()
         {
-            this.parent.UnregisterPort(this);
+            this.parent.UnregisterPortImpl(this);
             this.Socket.Dispose();
         }
         
@@ -230,7 +230,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         public override void Dispose()
         {
-            this.parent.UnregisterSession(this);
+            this.parent.UnregisterSessionImpl(this);
             this.Socket.Dispose();
         }
         
@@ -273,7 +273,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Interrupt the worker thread if the send buffer was emtpy, but now has data. */
             if (wasEmpty)
-                this.parent.InterruptWorkerUnsafe();
+                this.parent.manager.InterruptWorker();
             
             /* Create + copmlete a task. */
             return this.CreateFinishedTask(written);
@@ -318,7 +318,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Interrupt the worker thread if the recv buffer was full, but now has free space. */
             if (wasFull)
-                this.parent.InterruptWorkerUnsafe();
+                this.parent.manager.InterruptWorker();
             
             /* Create + copmlete a task. */
             return this.CreateFinishedTask(read);
@@ -347,11 +347,18 @@ public class HostSocketManagerImpl : IHostSocketManager
             using var l = sendLock.EnterScope();
             
             /* Send data from the send buffer. */
+            bool sendMore = true;
             try
             {
                 /* If the send buffer isn't empty, send from it. */
                 if (!this.sendBuffer.IsEmpty)
+                {
                     sendBuffer.Read(data => this.Socket.Send(data));
+                    
+                    /* If it's still not empty, we must return. */
+                    sendMore = this.sendBuffer.IsEmpty;
+                }
+                    
             }
             catch (SocketException e)
             {
@@ -362,12 +369,16 @@ public class HostSocketManagerImpl : IHostSocketManager
                         this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
                     else
                         this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
-                }
-            }
 
+                    return;
+                }
+
+                sendMore = false;
+            }
+            
             /* Try sending data from the active task's buffer. */
             int sent = 0;
-            if (this.curSendTask != null)
+            if (this.curSendTask != null && sendMore)
             {
                 try
                 {
@@ -384,7 +395,11 @@ public class HostSocketManagerImpl : IHostSocketManager
                 {
                     /* Ignore would-block errors. */
                     if (e.SocketErrorCode != SocketError.WouldBlock)
+                    {
                         this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                        return;
+                    }
+                        
                 }
 
                 /* Try writing more into the send buffer. */
@@ -569,7 +584,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         return found;
     }
     
-    public override async Task Select(List<IHostSocket> readSockets, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
+    public override async Task<int> Select(List<IHostSocket> readSockets, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token)
     {
         /* Create output lists. */
         var readSet  = new HashSet<IHostSocket>();
@@ -578,7 +593,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         /* Check if any are already idle / have errors, immediately return if there are. */
         if (this.EarlySelectImpl(readSockets, readSet, writeSockets, writeSet, errorSockets, errorSet))
-            return;
+            return readSockets.Count + writeSockets.Count + errorSockets.Count;
         
         /* Create a select set. */
         var set = new SelectSet(readSet, writeSet, errorSet);
@@ -626,15 +641,17 @@ public class HostSocketManagerImpl : IHostSocketManager
             unregisterImpl(writeSockets, set.write,     (impl, set) => impl.UnregisterWriteSelectSet(set));
             unregisterImpl(errorSockets, set.exception, (impl, set) => impl.UnregisterErrorSelectSet(set));
         }
+        
+        return readSockets.Count + writeSockets.Count + errorSockets.Count;
     }
 
-    private void UnregisterPort(HostPortSocket sock)
+    private void UnregisterPortImpl(HostPortSocket sock)
     {
         this.manager.UnregisterSocket(sock);
         this.peerList.Remove(sock.GetAddress().GetPortName());
     }
     
-    private void UnregisterSession(HostSessionSocket sock) => this.manager.UnregisterSocket(sock);
+    private void UnregisterSessionImpl(HostSessionSocket sock) => this.manager.UnregisterSocket(sock);
 
     private void FinishSelectSet(SelectSet set) => this.finishedSets.Add(set);
     
@@ -658,12 +675,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         this.manager.RegisterSocket(sock);
         
         /* Interrupt the work thread. */
-        this.InterruptWorkerUnsafe();
+        this.manager.InterruptWorker();
 
         return sock;
     }
-
-    private void InterruptWorkerUnsafe() => this.manager.InterruptWorker();
 
     private void ProcessedFinishedSets()
     {

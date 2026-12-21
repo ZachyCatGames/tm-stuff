@@ -14,6 +14,7 @@ public class SocketServerManager : IDisposable
     private readonly Dictionary<Socket, ISocket> socketMap = new();
     private readonly Lock socketsLock = new();
 
+    private readonly Lock callbacksLock = new();
     private readonly List<OnSocketsProcessed> socketCallbacks = new();
     
     public delegate void OnSocketsProcessed();
@@ -38,34 +39,47 @@ public class SocketServerManager : IDisposable
         /* Wait for the thread to finish. */
         this.workThread.Join();
     }
-    
-    public void RegisterSocketsProcessedCallback(OnSocketsProcessed c) => this.socketCallbacks.Add(c);
-    public void UnegisterSocketsProcessedCallback(OnSocketsProcessed c) => this.socketCallbacks.Remove(c);
+
+    public void RegisterSocketsProcessedCallback(OnSocketsProcessed c)
+    {
+        using var l = this.callbacksLock.EnterScope();
+        this.socketCallbacks.Add(c);
+    }
+
+    public void UnegisterSocketsProcessedCallback(OnSocketsProcessed c)
+    {
+        using var l = this.callbacksLock.EnterScope();
+        this.socketCallbacks.Remove(c);
+    }
     
     public void RegisterSocket(ISocket sock)
     {
+        using var l = this.socketsLock.EnterScope();
+        
         /* Register the socket. */
-        using (var l = this.socketsLock.EnterScope())
-        {
-            sockets.Add(sock);
-            socketMap.Add(sock.Socket, sock);
-        }
+        sockets.Add(sock);
+        socketMap.Add(sock.Socket, sock);
         
         /* Interrupt the work thread. */
-        this.InterruptWorker();
+        this.InterruptWorkerUnsafe();
     }
-
+    
     public void UnregisterSocket(ISocket sock)
     {
+        using var l = this.socketsLock.EnterScope();
+        
         /* Unregister the socket. */
-        using (var l = this.socketsLock.EnterScope())
-        {
-            sockets.Remove(sock);
-            socketMap.Remove(sock.Socket);
-        }
+        sockets.Remove(sock);
+        socketMap.Remove(sock.Socket);
+    }
+    
+    public void InterruptWorker()
+    {
+        using var l = this.socketsLock.EnterScope();
+        this.InterruptWorkerUnsafe();
     }
 
-    public void InterruptWorker()
+    private void InterruptWorkerUnsafe()
     {
         this.workThreadInterrupted = true;
         this.selectWakeSocket.Dispose();
@@ -73,6 +87,7 @@ public class SocketServerManager : IDisposable
 
     private void SetupSelectWakeSocket()
     {
+        using var l = this.socketsLock.EnterScope();
         this.selectWakeSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         this.selectWakeSocket.Bind(new IPEndPoint(0,0));
         this.selectWakeSocket.Listen(1);
@@ -116,37 +131,35 @@ public class SocketServerManager : IDisposable
 
                 continue;
             }
-
-            using (var l = this.socketsLock.EnterScope())
+            
+            foreach (var sock in errorList)
             {
-                foreach (var sock in errorList)
+                if (sock == this.selectWakeSocket)
                 {
-                    if (sock == this.selectWakeSocket)
-                    {
-                        this.SetupSelectWakeSocket();
-                        continue;
-                    }
+                    this.SetupSelectWakeSocket();
+                    continue;
                 }
-                
-                /* Perform any reads. */
-                foreach (var sock in readList)
-                {
-                    if (!this.socketMap.TryGetValue(sock, out var sockBase))
-                        continue;
-                    sockBase.OnReadReady();
-                }
-                
-                /* Perform any writes. */
-                foreach (var sock in writeList)
-                {
-                    if (!this.socketMap.TryGetValue(sock, out var sockBase))
-                        continue;
-                    sockBase.OnWriteRead();
-                }
-                
-                /* Invoke callbacks. */
-                this.socketCallbacks.ForEach(x => x());
             }
+            
+            /* Perform any reads. */
+            foreach (var sock in readList)
+            {
+                if (!this.socketMap.TryGetValue(sock, out var sockBase))
+                    continue;
+                sockBase.OnReadReady();
+            }
+            
+            /* Perform any writes. */
+            foreach (var sock in writeList)
+            {
+                if (!this.socketMap.TryGetValue(sock, out var sockBase))
+                    continue;
+                sockBase.OnWriteRead();
+            }
+            
+            /* Invoke callbacks. */
+            using (var l = callbacksLock.EnterScope())
+                this.socketCallbacks.ForEach(x => x());
         }
     }
 }

@@ -10,5 +10,5 @@ public abstract class IHostSocketManager
 
     public abstract void RegisterHostPort(ref SockAddrHtcs addr, IPEndPoint ip);
 
-    public abstract Task Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token);
+    public abstract Task<int> Select(List<IHostSocket> readSocks, List<IHostSocket> writeSockets, List<IHostSocket> errorSockets, CancellationToken token);
 }

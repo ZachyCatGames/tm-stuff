@@ -34,10 +34,10 @@ public class RingBuffer
         int endWritten = writer(new ArraySegment<byte>(buffer, this.writeOffset, endSize));
         this.writeOffset += endWritten;
         this.used        += endWritten;
-        if (this.writeOffset == this.Size)
+        if (this.writeOffset >= this.Size)
             this.writeOffset = 0;
         
-        if (endWritten <= endSize || this.Free == 0)
+        if (endWritten < endSize || this.IsFull)
             return endSize;
         
         int startWritten = writer(new ArraySegment<byte>(buffer, 0, this.Free));
@@ -57,7 +57,7 @@ public class RingBuffer
         if (this.readOffset >= this.Size)
             this.readOffset = 0;
         
-        if (endRead <= endSize || this.Used == 0)
+        if (endRead < endSize || this.IsEmpty)
             return endSize;
         
         int startRead = reader(new ArraySegment<byte>(buffer, 0, this.Used));
