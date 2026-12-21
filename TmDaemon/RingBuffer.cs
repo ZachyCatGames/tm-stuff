@@ -15,8 +15,10 @@ public class RingBuffer
     public bool IsFull => this.Free == 0;
 
     public delegate int Reader(ArraySegment<byte> buffer);
-
     public delegate int Writer(ArraySegment<byte> buffer);
+    
+    public delegate Task<int> AsyncReader(ArraySegment<byte> buffer);
+    public delegate Task<int> AsyncWriter(ArraySegment<byte> buffer);
     
     public RingBuffer(int size)
     {
@@ -65,5 +67,56 @@ public class RingBuffer
         this.used       -= startRead;
         
         return startRead + endRead;
+    }
+
+    public async Task<int> WriteAsync(AsyncWriter writer)
+    {
+        /* Min of end segment, free size, and out size. */
+        int endSize = Math.Min(this.Size - this.writeOffset, this.Free);
+
+        int endWritten = await writer(new ArraySegment<byte>(buffer, this.writeOffset, endSize));
+        Interlocked.Add(ref this.used, endWritten);
+        this.writeOffset += endWritten;
+        if (this.writeOffset >= this.Size)
+            this.writeOffset = 0;
+        
+        if (endWritten < endSize || this.IsFull)
+            return endSize;
+        
+        int startWritten = await writer(new ArraySegment<byte>(buffer, 0, this.Free));
+        Interlocked.Add(ref this.used, startWritten);
+        this.writeOffset += startWritten;
+        
+        return startWritten + endWritten;
+    }
+
+    public async Task<int> ReadAsync(AsyncReader reader)
+    {
+        int endSize = Math.Min(this.Size - this.readOffset, this.Used);
+
+        int endRead = await reader(new ArraySegment<byte>(buffer, this.readOffset, endSize));
+        Interlocked.Add(ref this.used, -endRead);
+        this.readOffset += endRead;
+        if (this.readOffset >= this.Size)
+            this.readOffset = 0;
+        
+        if (endRead < endSize || this.IsEmpty)
+            return endSize;
+        
+        int startRead = await reader(new ArraySegment<byte>(buffer, 0, this.Used));
+        Interlocked.Add(ref this.used, -startRead);
+        this.readOffset += startRead;
+        
+        return startRead + endRead;
+    }
+    
+    public int Discard(int count)
+    {
+        return this.Read(x =>
+        {
+            int curCount = Math.Min(x.Count, count);
+            count -= curCount;
+            return curCount;
+        });
     }
 }
