@@ -1,4 +1,4 @@
-namespace Test.Htcs;
+namespace Test;
 
 public class RingBuffer
 {
