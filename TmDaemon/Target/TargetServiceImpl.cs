@@ -132,7 +132,7 @@ public class TargetServiceImpl : Test.TargetService.TargetServiceBase
         reply.Infos.AddRange(infos);
         return reply;
     }
-    
+
     public override async Task<GetHtcsPortUpdateReply> GetHtcsPortUpdate(GetHtcsPortUpdateRequest request, ServerCallContext context)
     {
         /* Get the target. */
@@ -152,6 +152,46 @@ public class TargetServiceImpl : Test.TargetService.TargetServiceBase
         {
             Result = result,
             Event  = info
+        };
+    }
+
+    public override async Task<StartRemoteVideoReply> StartRemoteVideo(StartRemoteVideoRequest request, ServerCallContext context)
+    {
+        /* Get the target. */
+        var target = await manager.GetTargetAsync(request.SerialNumber);
+        if (target == null)
+            return new StartRemoteVideoReply { Result = TargetResult.NotConnected };
+        
+        /* Call on target. */
+        var (result, ip) = await target.StartRemoteVideo();
+        
+        /* Return error reply on error. */
+        if (result != TargetResult.Success)
+            return new StartRemoteVideoReply() { Result = result };
+        
+        /* Setup success reply. */
+        return new StartRemoteVideoReply()
+        {
+            Result = result,
+            Ip = ip.Address.ToString(),
+            Port = (uint)ip.Port,
+        };
+    }
+    
+    public override async Task<EndRemoteVideoReply> EndRemoteVideo(EndRemoteVideoRequest request, ServerCallContext context)
+    {
+        /* Get the target. */
+        var target = await manager.GetTargetAsync(request.SerialNumber);
+        if (target == null)
+            return new EndRemoteVideoReply { Result = TargetResult.NotConnected };
+
+        /* Call on target. */
+        var result = await target.EndRemoteVideo();
+        
+        /* Send a reply. */
+        return new EndRemoteVideoReply()
+        {
+            Result = result
         };
     }
 }

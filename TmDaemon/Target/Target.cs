@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Net;
 using System.Security.AccessControl;
 using Test.htcs;
 using Test.Htcs;
+using Test.RemoteVideo;
 using Test.Services;
 using Test.Services.dbg;
 using Test.Services.env;
@@ -28,6 +30,8 @@ public class Target : IDisposable
         public Task NotifySuspend() => this.parent.OnSuspend();
     }
 
+    private const string RemoteVideoPortName = "iywys@$remoteVideo";
+
     private const int BcidVersionForPmStateUpdates = 66;
     
     private readonly ITargetManager parent;
@@ -53,6 +57,9 @@ public class Target : IDisposable
     
     private int currentContextId;
     private readonly Dictionary<int, TargetClientContext> clientContexts = new();
+
+    private SemaphoreSlim remoteVideoLock = new(1);
+    private RemoteVideoServer? remoteVideoServer = null;
     
     public TargetInfo? Info { get; private set; }
     
@@ -260,6 +267,47 @@ public class Target : IDisposable
         }
 
         return (TargetResult.Success, ev);
+    }
+
+    public async Task<(TargetResult, IPEndPoint?)> StartRemoteVideo()
+    {
+        using var l = new AsyncLockHolder(this.remoteVideoLock);
+
+        /* Check if we already have an active stream. */
+        if (this.remoteVideoServer != null)
+            return (TargetResult.RemoteVideoAlreadyStarted, null);
+        
+        /* Check if the remote video port is up. */
+        var ep = this.hostSocketManager.GetPortEndPoint(this.Info.SerialNumber, RemoteVideoPortName);
+        if (ep == null)
+            return (TargetResult.RemoteVideoPortUnavailable, null);
+        
+        /* Create a remote video server. */
+        try
+        {
+            this.remoteVideoServer = await RemoteVideoServer.Create(ep, new IPEndPoint(IPAddress.Loopback, 0));
+        }
+        catch (Exception e)
+        {
+            return (TargetResult.RemoteVideoPortUnavailable, null);
+        }
+
+        return (TargetResult.Success, this.remoteVideoServer.GetPortEndpoint());
+    }
+    
+    public async Task<TargetResult> EndRemoteVideo()
+    {
+        using var l = new AsyncLockHolder(this.remoteVideoLock);
+        
+        /* Ensure we have an active video server. */
+        if (this.remoteVideoServer == null)
+            return TargetResult.RemoteVideoNotStarted;
+        
+        /* Dispose and clear the video server. */
+        this.remoteVideoServer.Dispose();
+        this.remoteVideoServer = null;
+
+        return TargetResult.Success;
     }
     
     public IPacketManager GetPacketManager()

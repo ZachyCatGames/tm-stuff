@@ -5,19 +5,24 @@ option csharp_namespace = "Test";
 package test;
 
 enum TargetResult {
-  TargetResult_Success = 0;
-  TargetResult_TargetNotFound = 1;
-  TargetResult_NotConnected = 2;
-  TargetResult_InvalidSize = 3;
-  TargetResult_InvalidIndex = 4;
+  TargetResult_Success           = 0;
+  TargetResult_TargetNotFound    = 1;
+  TargetResult_NotConnected      = 2;
+  TargetResult_InvalidSize       = 3;
+  TargetResult_InvalidIndex      = 4;
   TargetResult_OperationCanceled = 5;
-  TargetResult_InProgress = 6;
-  TargetResult_InvalidContextId = 7;
-  TargetResult_NotImplemented = 8;
-  TargetResult_CtxOpNotEnabled = 10;
+  TargetResult_InProgress        = 6;
+  TargetResult_InvalidContextId  = 7;
+  TargetResult_NotImplemented    = 8;
+  TargetResult_CtxOpNotEnabled   = 10;
   
   /* HTCS results. */
   TargetResult_PortNotFound = 1000;
+  
+  /* Remote video results. */
+  TargetResult_RemoteVideoAlreadyStarted  = 2000;
+  TargetResult_RemoteVideoNotStarted      = 2001;
+  TargetResult_RemoteVideoPortUnavailable = 2002;
 }
 
 enum TargetStatus {

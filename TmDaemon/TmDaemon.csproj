@@ -29,8 +29,6 @@
 
   <ItemGroup>
     <Folder Include="CommandShell\" />
-    <Folder Include="Htcs\detail\" />
-    <Folder Include="RemoteVideo\" />
   </ItemGroup>
 
   <ItemGroup>

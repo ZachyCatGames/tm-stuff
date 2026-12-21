@@ -21,6 +21,10 @@ service TargetService {
   rpc QueryHtcsPortCount(QueryHtcsPortCountRequest) returns (QueryHtcsPortCountReply);
   rpc QueryHtcsPortInfos(QueryHtcsPortInfosRequest) returns (QueryHtcsPortInfosReply);
   rpc GetHtcsPortUpdate(GetHtcsPortUpdateRequest) returns (GetHtcsPortUpdateReply);
+  
+  /* Remote video. */
+  rpc StartRemoteVideo(StartRemoteVideoRequest) returns (StartRemoteVideoReply);
+  rpc EndRemoteVideo(EndRemoteVideoRequest) returns (EndRemoteVideoReply);
 }
 
 message InitTargetClientContextRequest {
@@ -107,3 +111,20 @@ message GetHtcsPortUpdateReply {
   htcs.PortEvent event = 2;
 }
 
+message StartRemoteVideoRequest {
+  string serialNumber = 1;
+}
+
+message StartRemoteVideoReply {
+  TargetResult result = 1;
+  string ip   = 2;
+  uint32 port = 3;
+}
+
+message EndRemoteVideoRequest {
+  string serialNumber = 1;
+}
+
+message EndRemoteVideoReply {
+  TargetResult result = 1;
+}
