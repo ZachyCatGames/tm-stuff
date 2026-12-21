@@ -1,4 +1,5 @@
 using Test.Htcs;
+using Test.Packets;
 
 namespace Test.Services.htcs;
 
@@ -43,6 +44,9 @@ public class HostHtcsService : ServiceBase
             case TaskType.Send:
                 task = this.ProcessSend(pkt);
                 break;
+            case TaskType.Select:
+                task = this.ProcessSelect(pkt);
+                break;
             default:
                 Console.WriteLine("[htcs] Unknown Task Type:");
                 pkt.Print();
@@ -52,40 +56,14 @@ public class HostHtcsService : ServiceBase
 
         return task;
     }
-    HtcsSocketTask ProcessSocket(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsCloseTask ProcessClose(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsBindTask ProcessBind(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsListenTask ProcessListen(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsAcceptTask ProcessAccept(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsRecvTask ProcessRecv(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
-    HtcsSendTask ProcessSend(Packets.Packet pkt)
-    {
-        return new (this, manager, pkt.taskId);
-    }
-
+    
+    HtcsSocketTask ProcessSocket(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsCloseTask ProcessClose(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsBindTask ProcessBind(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsListenTask ProcessListen(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsAcceptTask ProcessAccept(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsRecvTask ProcessRecv(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsSendTask ProcessSend(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsSelectTask ProcessSelect(Packet pkt) => new(this, manager, pkt.taskId);
 
 }
