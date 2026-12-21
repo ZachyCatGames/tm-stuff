@@ -9,7 +9,7 @@ namespace Test.Htcs;
 public class HostSocketManagerImpl : IHostSocketManager
 {
     private class RecvShutdownException : Exception {}
-    
+
     private class SelectSet
     {
         public HashSet<IHostSocket> read;
@@ -25,7 +25,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.exception = errorSockets;
         }
     }
-    
+
     private abstract class HostSocketImplBase : ISocket, IHostSocket
     {
         protected HostSocketManagerImpl parent;
@@ -47,6 +47,8 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.portInfo = portInfo;
             this.Socket = socket;
         }
+
+        public IPEndPoint GetEndpoint() => (IPEndPoint)this.Socket.LocalEndPoint;
         
         /* IHostSocket stuff. */
         public abstract void Dispose();
@@ -550,6 +552,7 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private SocketServerManager manager;
 
+    private readonly Lock peerListLock = new();
     private readonly Dictionary<string, PortCollection> peerList = new();
 
     private readonly Lock setLock = new();
@@ -586,11 +589,14 @@ public class HostSocketManagerImpl : IHostSocketManager
         if (!this.peerList.TryGetValue(info.PeerName, out var ports))
         {
             ports = new PortCollection();
-            this.peerList.Add(info.PortName, ports);
+            this.peerList.Add(info.PeerName, ports);
         }
         
         /* Register the port. */
         this.manager.RegisterSocket(port);
+        
+        /* Register the port name. */
+        ports.ports.Add(info.PortName, port);
         
         return port;
     }
@@ -699,6 +705,21 @@ public class HostSocketManagerImpl : IHostSocketManager
         }
         
         return readSockets.Count + writeSockets.Count + errorSockets.Count;
+    }
+
+    public override IPEndPoint? GetPortEndPoint(string host, string portName)
+    {
+        using var l = peerListLock.EnterScope();
+
+        /* Try to find the host. */
+        if (!this.peerList.TryGetValue(host, out PortCollection collection))
+            return null;
+        
+        /* Try to find the port. */
+        if (!collection.ports.TryGetValue(portName, out HostPortSocket sock))
+            return null;
+
+        return sock.GetEndpoint();
     }
 
     private void UnregisterPortImpl(HostPortSocket sock)
