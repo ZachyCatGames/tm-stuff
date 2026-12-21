@@ -60,7 +60,8 @@ public class HtcsRecvTask : ServiceTask
         Console.WriteLine("[htcs] recv: size={0}", remaining);
 #endif
 
-        while (remaining > 0)
+        bool last = false;
+        while (!last)
         {
             /* Allocate a send packet. */
             var reply = await this.AllocSendPacketAsync();
@@ -97,17 +98,17 @@ public class HtcsRecvTask : ServiceTask
                 result = 0;
             }
 
-            bool last = curSize == remaining;
+            last = retval == remaining || retval < 1;
 
             /* Setup the packet. */
-            this.WriteReplyHeader(reply, (Int32)curSize, errorRetCode, result, last);
+            this.WriteReplyHeader(reply, retval, errorRetCode, result, last);
             reply.AdvancePosition(readSize);
 
             /* Send the packet to the device. */
             await this.SendPacketAsync(reply);
 
             /* Decrement remaining. */
-            remaining -= curSize;
+            remaining -= retval;
         }
     }
 

@@ -8,6 +8,8 @@ namespace Test.Htcs;
 
 public class HostSocketManagerImpl : IHostSocketManager
 {
+    private class RecvShutdownException : Exception {}
+    
     private class SelectSet
     {
         public HashSet<IHostSocket> read;
@@ -222,8 +224,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         private ErrorCode? sendError = null;
         private ErrorCode? recvError = null;
         
-        public override bool CanRead  => !this.recvBuffer.IsFull && this.recvError == null; // target has free space
-        public override bool CanWrite => !this.sendBuffer.IsEmpty && this.sendError == null; // data available from target
+        private bool recvShutdown = false;
+        
+        public override bool CanRead  => !this.recvBuffer.IsFull && this.sendError == null && !this.recvShutdown; // target has free space
+        public override bool CanWrite => !this.sendBuffer.IsEmpty && this.recvError == null; // data available from target
         public override bool CheckError => false;
         
         public HostSessionSocket(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo) : base(parent, socket, portInfo) {}
@@ -282,6 +286,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = recvLock.EnterScope();
+            
+            /* Check if this socket has been shutdown. */
+            if (this.recvShutdown)
+                return this.CreateFinishedTask(0);
 
             /* Check if we hit an error. */
             if (this.recvQueue.Count == 0 && this.recvError != null)
@@ -337,10 +345,18 @@ public class HostSocketManagerImpl : IHostSocketManager
         }
 
         /* We're idle if have no recv tasks and have buffered data. */
-        public override bool IsReadIdle(bool sockAvail) =>  this.curRecvTask == null && !this.recvBuffer.IsEmpty;
+        public override bool IsReadIdle(bool sockAvail)
+        {
+            using var l = this.recvLock.EnterScope();
+            return (this.curRecvTask == null && !this.recvBuffer.IsEmpty) || this.recvShutdown;
+        }  
 
         /* We're idle if we have no send tasks and have buffer space. */
-        public override bool IsWriteIdle(bool sockAvail) => this.curSendTask == null && !this.sendBuffer.IsFull;
+        public override bool IsWriteIdle(bool sockAvail)
+        {
+            using var l = this.sendLock.EnterScope();
+            return this.curSendTask == null && !this.sendBuffer.IsFull;
+        } 
 
         public override void OnWriteReadyImpl()
         {
@@ -354,11 +370,11 @@ public class HostSocketManagerImpl : IHostSocketManager
                 if (!this.sendBuffer.IsEmpty)
                 {
                     sendBuffer.Read(data => this.Socket.Send(data));
-                    
+
                     /* If it's still not empty, we must return. */
                     sendMore = this.sendBuffer.IsEmpty;
                 }
-                    
+
             }
             catch (SocketException e)
             {
@@ -366,7 +382,8 @@ public class HostSocketManagerImpl : IHostSocketManager
                 if (e.SocketErrorCode != SocketError.WouldBlock)
                 {
                     if (this.curSendTask != null)
-                        this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                        this.FinishSendTask(-1,
+                            new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
                     else
                         this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
 
@@ -396,10 +413,10 @@ public class HostSocketManagerImpl : IHostSocketManager
                     /* Ignore would-block errors. */
                     if (e.SocketErrorCode != SocketError.WouldBlock)
                     {
-                        this.FinishSendTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                        this.FinishSendTask(-1,
+                            new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
                         return;
                     }
-                        
                 }
 
                 /* Try writing more into the send buffer. */
@@ -419,15 +436,29 @@ public class HostSocketManagerImpl : IHostSocketManager
             /* Send data from the send buffer. */
             try
             {
-                /* If we have an in-progress task, just write directly into its buffer. */
-                if (this.curRecvTask != null)
+                /* If we have in-progress tasks, just write directly into their buffers. */
+                while (this.curRecvTask != null)
                 {
-                    int res = this.Socket.Receive(this.curRecvTask.buffer);
+                    /* Receive data if the task requests any. */
+                    int res = 0;
+                    if (this.curRecvTask.buffer.Count > 0)
+                        res = this.Socket.Receive(this.curRecvTask.buffer);
+                    
+                    /* Mark the task as finished. */
                     this.FinishRecvTask(res);
                 }
                 
                 /* Try to receive data into the recv buffer. */
-                recvBuffer.Write(data => this.Socket.Receive(data));
+                recvBuffer.Write(data =>
+                {
+                    int ret = this.Socket.Receive(data);
+                    
+                    /* If nothing was received, receiving has been shut off. */
+                    if (ret == 0)
+                        throw new RecvShutdownException();
+                        
+                    return ret;
+                });
             }
             catch (SocketException e)
             {
@@ -440,6 +471,31 @@ public class HostSocketManagerImpl : IHostSocketManager
                 else
                     this.recvError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
             }
+            catch (RecvShutdownException e)
+            {
+                /* Shutdown the recv end. */
+                this.ShutdownRecvUnsafe();
+            }
+        }
+        
+        private void ShutdownRecvUnsafe()
+        {
+            /* Set recv shutdown flag. */
+            this.recvShutdown = true;
+            
+            /* Shutdown our socket. */
+            try
+            {
+                this.Socket.Shutdown(SocketShutdown.Receive);
+            }
+            catch (Exception) {}
+            
+            /* Flush all current recv tasks. */
+            while (this.curRecvTask != null)
+                this.FinishRecvTask(0, null);
+            
+            /* Signal all read select sets. */
+            this.FinishReadSelectSets();
         }
         
         private void FinishSendTask(int res, HtcsException? e = null)

@@ -87,9 +87,6 @@ public class HtcsSendTask : ServiceTask
             Console.WriteLine(excpt);
         }
 
-        /* Increment sent count. */
-        this.sentSoFar += retval;
-
         /* End if this is the final packet or we hit an error. */
         if (req.IsLast != 0 || retval < 0)
         {
@@ -98,6 +95,9 @@ public class HtcsSendTask : ServiceTask
             
             return true;
         }
+        
+        /* Increment sent count. */
+        this.sentSoFar += retval;
 
         return false;
     }
