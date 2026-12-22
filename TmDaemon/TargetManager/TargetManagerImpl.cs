@@ -20,7 +20,7 @@ public class TargetManagerImpl : ITargetManager
     private readonly List<TargetInfo> registeredInfo = new();
     private readonly SemaphoreSlim    targetEvLock   = new(1);
     
-    private readonly List<TargetInfo> discovered = new();
+    private readonly Dictionary<string, TargetInfo> discovered = new();
     private readonly SemaphoreSlim discoveryLock = new(1);
 
     private readonly Task                    disconnectMonitor;
@@ -120,7 +120,8 @@ public class TargetManagerImpl : ITargetManager
         else
         {
             /* Send notificaitons for all current events. */
-            discovered.ForEach(d => ctx.TargetDiscoveryContext.OnNext(d));
+            foreach (var d in discovered.Values)
+                ctx.TargetDiscoveryContext.OnNext(d);
         }
     }
     
@@ -339,10 +340,10 @@ public class TargetManagerImpl : ITargetManager
     public void NotifyDiscoveryEvent(TargetInfo target, bool attached)
     {
         using var l =  AsyncLockHolder.Enter(discoveryLock);
-        
-        /* Add to the discovered list. */
-        discovered.Add(target);
-        
+
+        /* Update the discovered list. */
+        discovered[target.SerialNumber] = target;
+
         /* Notify current observers. */
         discoveryObservers.ForEach(c => c.OnNext(target));
     }

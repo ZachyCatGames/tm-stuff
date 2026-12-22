@@ -61,7 +61,7 @@ public class Target : IDisposable
     private SemaphoreSlim remoteVideoLock = new(1);
     private RemoteVideoServer? remoteVideoServer = null;
     
-    public TargetInfo? Info { get; private set; }
+    public TargetInfo Info { get; private set; }
     
     public bool SupportsPmStateUpdates => BcidVersionForPmStateUpdates <= Info.BcidVersion;
 

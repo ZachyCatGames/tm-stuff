@@ -127,14 +127,15 @@ public class UsbTargetProvider : ITargetProvider
 
     private SemaphoreSlim asyncLock = new(1);
 
-    private Dictionary<string, Target.Target> connectedTargets = new();
+    private Dictionary<string, Target.Target> connectedBySerial = new();
+    private Dictionary<string, Target.Target> connectedByBusId = new();
 
     private UsbContext context;
 
     private Task? hotplugMonitor;
     private CancellationTokenSource? hotplugCts;
     private readonly Channel<DeviceEventArgs> hotplugEvents = Channel.CreateUnbounded<DeviceEventArgs>();
-    private readonly Dictionary<string, TargetInfo> attachedTargets = new();
+    private readonly Dictionary<string, TargetInfo> attachedByBusId = new();
     private readonly Dictionary<string, (TargetInfo, string)> attachedBySerial = new();
     private bool discoveryEnabled = false;
 
@@ -157,7 +158,7 @@ public class UsbTargetProvider : ITargetProvider
         this.context.Dispose();
         
         /* The manager _should_ have already closed all targets. */
-        Debug.Assert(this.connectedTargets.Count == 0);
+        Debug.Assert(this.connectedBySerial.Count == 0);
     }
     
     private async Task<BeaconPacket?> GetBeaconPacket(UsbDevice device)
@@ -171,19 +172,19 @@ public class UsbTargetProvider : ITargetProvider
     public async Task<int> QueryDisconnectedCountAsync()
     {
         using var l = await AsyncLockHolder.EnterAsync(asyncLock);
-        return this.attachedTargets.Count;
+        return this.attachedByBusId.Count;
     }
 
     public async Task<List<TargetInfo>> QueryDisconnectedInfosAsync()
     {
         using var l = await AsyncLockHolder.EnterAsync(asyncLock);
-        return this.attachedTargets.Values.ToList();
+        return this.attachedByBusId.Values.ToList();
     }
 
     public async Task<int> QueryConnectedCountAsync()
     {
         using var l = await AsyncLockHolder.EnterAsync(asyncLock);
-        return this.connectedTargets.Count;
+        return this.connectedBySerial.Count;
     }
 
     public async Task<List<TargetInfo>> QueryConnectedInfosAsync()
@@ -191,10 +192,8 @@ public class UsbTargetProvider : ITargetProvider
         using var l = await AsyncLockHolder.EnterAsync(asyncLock);
         
         var list = new List<TargetInfo>();
-        foreach (var target in this.connectedTargets.Values)
-        {
+        foreach (var target in this.connectedBySerial.Values)
             list.Add(target.Info);
-        }
 
         return list;
     }
@@ -223,7 +222,7 @@ public class UsbTargetProvider : ITargetProvider
     {
         using var l = await AsyncLockHolder.EnterAsync(asyncLock);
 
-        if (connectedTargets.TryGetValue(serialNumber, out var target))
+        if (connectedBySerial.TryGetValue(serialNumber, out var target))
             return target;
 
         if (!attachedBySerial.TryGetValue(serialNumber, out var info))
@@ -237,13 +236,16 @@ public class UsbTargetProvider : ITargetProvider
             var srvMgr = new ServiceManager();
 
             if (!await this.StartConnection((UsbDevice)dev.Clone(), false))
+            {
+                srvMgr.Dispose();
                 return null;
+            }
         
             /* Setup packet manager. */
             UsbPacketManager pktMgr;
             try
             {
-                pktMgr = new((UsbDevice)dev.Clone(), srvMgr, this, targInfo.SerialNumber);
+                pktMgr = new UsbPacketManager((UsbDevice)dev.Clone(), srvMgr, this, targInfo.SerialNumber);
             }
             catch (Exception e)
             {
@@ -255,22 +257,18 @@ public class UsbTargetProvider : ITargetProvider
             Target.Target targ;
             try
             {
-                targ = new(this.parent, this.socketManager, srvMgr, pktMgr, targInfo);
+                targ = new Target.Target(this.parent, this.socketManager, srvMgr, pktMgr, targInfo);
             }
             catch (Exception e)
             {
+                srvMgr.Dispose();
                 pktMgr.Dispose();
-                return null;
-            }
-
-            if (targ.Info == null)
-            {
-                targ.Dispose();
                 return null;
             }
             
             /* Add the target to the target list. */
-            this.connectedTargets[serialNumber] = targ;
+            this.connectedBySerial[serialNumber] = targ;
+            this.connectedByBusId[targ.Info.Address] = targ;
 
             return targ;
         }
@@ -278,12 +276,14 @@ public class UsbTargetProvider : ITargetProvider
 
     public void BeginTargetHotplug()
     {
-        Debug.Assert(this.hotplugMonitor == null);
-        Debug.Assert(this.hotplugCts == null);
-        
         if (this.context.IsUsingHotplug)
             return;
 
+        Debug.Assert(this.attachedByBusId.Count == 0);
+        Debug.Assert(this.attachedBySerial.Count == 0);
+        Debug.Assert(this.hotplugMonitor == null);
+        Debug.Assert(this.hotplugCts == null);
+        
         /* Register an event listener. */
         this.context.DeviceEvent += this.HotplugCallback;
         
@@ -293,8 +293,6 @@ public class UsbTargetProvider : ITargetProvider
         
         /* Begin usb hotplug. */
         this.context.RegisterHotPlug();
-        
-        Console.WriteLine("here");
     }
 
     public async Task EndTargetHotplug()
@@ -307,13 +305,26 @@ public class UsbTargetProvider : ITargetProvider
         
         /* Signal that we're done. */
         await this.hotplugCts.CancelAsync();
-        await this.hotplugMonitor;
-        
+#if !DEBUG
+        try
+#endif
+        {
+            await this.hotplugMonitor;
+        }
+#if !DEBUG
+        catch (Exception e)
+        {
+            Console.WriteLine("HotplugMonitor threw an exception:\n{0}", e);
+        }
+#endif
+
         /* Remove ourself as an event listen. */
         this.context.DeviceEvent -= this.HotplugCallback;
-        
+
         /* Cleanup. */
-        this.connectedTargets.Clear();
+        this.attachedByBusId.Clear();
+        this.attachedBySerial.Clear();
+        this.hotplugCts.Dispose();
         this.hotplugCts = null;
         this.hotplugMonitor = null;
     }
@@ -327,7 +338,35 @@ public class UsbTargetProvider : ITargetProvider
     {
         using UsbDevice dev = e.Device;
         LocationId id = dev.LocationId;
+        string idStr = id.ToString();
+        
+        /* Do nothing if this is already registered. */
+        if (this.attachedByBusId.ContainsKey(idStr))
+            return;
+        
+        /* Check if the device corresponds to an already-connected device. */
+        if (this.connectedByBusId.TryGetValue(id.ToString(), out var foundTarg))
+        {
+            Debug.Assert(this.connectedBySerial.ContainsKey(foundTarg.Info.SerialNumber));
             
+            var info = new TargetInfo()
+            {
+                Address        = idStr,
+                ConnectionType = "USB",
+                SerialNumber   = foundTarg.Info.SerialNumber,
+                Status         = TargetStatus.Connected,
+                BcidVersion    = foundTarg.Info.BcidVersion
+            };
+            
+            /* Register the connected device's info. */
+            this.attachedByBusId.Add(idStr, info);
+            this.attachedBySerial.Add(foundTarg.Info.SerialNumber, (info, idStr));
+            
+            /* Notify parent. */
+            this.parent.NotifyDiscoveryEvent(foundTarg.Info, true);
+            return;
+        }
+
         /* Ignore it if it's not a NintendoSDK device. */
         if (dev.ProductId == SdkProductId || dev.VendorId == SdkVendorId)
         {
@@ -343,7 +382,7 @@ public class UsbTargetProvider : ITargetProvider
                     return;
                 
                 /* Check if this is an asleep connected target. */
-                var isConnected = this.connectedTargets.TryGetValue(beacon?.SN, out target);
+                var isConnected = this.connectedBySerial.TryGetValue(beacon?.SN, out target);
                 reconnect = isConnected && target.Info.Status == TargetStatus.Asleep && beacon?.PS != 0;
                 if (reconnect)
                 {
@@ -364,30 +403,32 @@ public class UsbTargetProvider : ITargetProvider
                 /* Parse the beacon packet. */
                 var info = new TargetInfo()
                 {
-                    Address        = id.ToString(),
+                    Address        = idStr,
                     ConnectionType = "USB",
                     SerialNumber   = beacon?.SN,
                     Status         = TargetStatus.Disconnected,
                     BcidVersion    = (int)beacon?.BCID
                 };
-            
+
+                /* Add target info. */
                 this.parent.NotifyDiscoveryEvent(info, true);
-                this.attachedTargets[id.ToString()] = info;
-                this.attachedBySerial[info.SerialNumber] = (info, id.ToString());
+                this.attachedByBusId.Add(idStr, info);
+                this.attachedBySerial.Add(info.SerialNumber, (info, idStr));
             }
         }
     }
 
     private async Task HandleDeviceUnplugged(DeviceLeftEventArgs e)
     {
+        /* Bail if this device isn't registered as attached. */
         var devInfo = e.DeviceInfo.PortInfo.ToString();
-        if (!this.attachedTargets.TryGetValue(devInfo, out var info))
+        if (!this.attachedByBusId.TryGetValue(devInfo, out var info))
             return;
-            
+
         /* Remove it. */
-        parent.NotifyDiscoveryEvent(this.attachedTargets[devInfo], false);
+        parent.NotifyDiscoveryEvent(this.attachedByBusId[devInfo], false);
         this.attachedBySerial.Remove(info.SerialNumber);
-        this.attachedTargets.Remove(devInfo);
+        this.attachedByBusId.Remove(devInfo);
     }
     
     private async Task HotplugWorker()
@@ -407,11 +448,34 @@ public class UsbTargetProvider : ITargetProvider
             
             if (e is DeviceArrivedEventArgs)
             {
-                await this.HandleDevicePlugged((DeviceArrivedEventArgs)e);
+#if !DEBUG
+                try 
+#endif
+                {
+                    await this.HandleDevicePlugged((DeviceArrivedEventArgs)e);
+                }
+#if !DEBUG
+                catch (Exception except)
+                {
+                    Console.WriteLine("HandleDevicePlugged threw an exception:\n{0}", except);
+                }
+#endif
+                
             }
             else if (e is DeviceLeftEventArgs)
             {
-                await this.HandleDeviceUnplugged((DeviceLeftEventArgs)e);
+#if !DEBUG
+                try
+#endif
+                {
+                    await this.HandleDeviceUnplugged((DeviceLeftEventArgs)e);
+                }
+#if !DEBUG
+                catch (Exception except)
+                {
+                    Console.WriteLine("HandleDeviceUnplugged threw an exception:\n{0}", except);
+                }
+#endif
             }
         }
 
@@ -423,11 +487,12 @@ public class UsbTargetProvider : ITargetProvider
         
         /* Do nothing if it isn't registered. */
         var id = child.SerialNumber;
-        if (!this.connectedTargets.ContainsKey(id))
+        if (!this.connectedBySerial.ContainsKey(id))
             return;
         
         /* Remove it from our target list. */
-        this.connectedTargets.Remove(id);
+        this.connectedByBusId.Remove(child.UsbLocationId.ToString());
+        this.connectedBySerial.Remove(id);
     }
 
     public void NotifyAbruptClose(UsbPacketManager child)
@@ -436,10 +501,10 @@ public class UsbTargetProvider : ITargetProvider
 
         /* Do nothing if it isn't a registered target. */
         var id = child.SerialNumber;
-        if (!this.connectedTargets.ContainsKey(id))
+        if (!this.connectedBySerial.ContainsKey(id))
             return;
 
         /* Notify the parent target. */
-        this.parent.NotifyAbruptDisconnectEvent(this.connectedTargets[id]);
+        this.parent.NotifyAbruptDisconnectEvent(this.connectedBySerial[id]);
     }
 }
