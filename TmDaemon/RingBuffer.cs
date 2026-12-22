@@ -40,7 +40,7 @@ public class RingBuffer
             this.writeOffset = 0;
         
         if (endWritten < endSize || this.IsFull)
-            return endSize;
+            return endWritten;
         
         int startWritten = writer(new ArraySegment<byte>(buffer, 0, this.Free));
         this.writeOffset += startWritten;
@@ -60,7 +60,7 @@ public class RingBuffer
             this.readOffset = 0;
         
         if (endRead < endSize || this.IsEmpty)
-            return endSize;
+            return endRead;
         
         int startRead = reader(new ArraySegment<byte>(buffer, 0, this.Used));
         this.readOffset += startRead;
@@ -81,7 +81,7 @@ public class RingBuffer
             this.writeOffset = 0;
         
         if (endWritten < endSize || this.IsFull)
-            return endSize;
+            return endWritten;
         
         int startWritten = await writer(new ArraySegment<byte>(buffer, 0, this.Free));
         Interlocked.Add(ref this.used, startWritten);
@@ -101,7 +101,7 @@ public class RingBuffer
             this.readOffset = 0;
         
         if (endRead < endSize || this.IsEmpty)
-            return endSize;
+            return endRead;
         
         int startRead = await reader(new ArraySegment<byte>(buffer, 0, this.Used));
         Interlocked.Add(ref this.used, -startRead);
