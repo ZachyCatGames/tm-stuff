@@ -12,7 +12,6 @@ public class RemoteVideoServer : IDisposable
 {
     private struct FrameInfo
     {
-        public long StartTimestamp;
         public int DataSize;
     }
     
@@ -25,10 +24,12 @@ public class RemoteVideoServer : IDisposable
         0x00, 0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0xB0, 
     };
 
+    private const int MaxPartialFrameSize = 0x1000;
+
     private readonly Socket destPort;
     private readonly Socket srcSocket;
     
-    private readonly RingBuffer videoBuffer = new(0x10000);
+    private readonly RingBuffer videoBuffer = new(0x20000);
     private readonly ConcurrentQueue<FrameInfo> frameList = new();
     private readonly Lock videoBufferLock = new();
 
@@ -37,6 +38,8 @@ public class RemoteVideoServer : IDisposable
 
     private readonly SemaphoreSlim frameCounter = new(0);
 
+    private readonly SemaphoreSlim readerRelease = new(0);
+    
     private readonly SemaphoreSlim readerStallRelease = new(0);
     private bool readerStalled = false;
 
@@ -56,7 +59,7 @@ public class RemoteVideoServer : IDisposable
         /* Start the writer. */
         this.writerTask = Writer(cts.Token);
         
-        Debug.WriteLine("[RemoteVideo] started server at {0}", this.destPort.LocalEndPoint.ToString());
+        Console.WriteLine("[RemoteVideo] started server at {0}", this.destPort.LocalEndPoint.ToString());
     }
 
     public void Dispose()
@@ -65,8 +68,23 @@ public class RemoteVideoServer : IDisposable
         cts.Cancel();
         
         /* Wait for the reader and writer to finish. */
-        this.readerTask.Wait();
-        this.writerTask.Wait();
+        try
+        {
+            this.readerTask.Wait();
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine(e.ToString());
+        }
+
+        try
+        {
+            this.writerTask.Wait();
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine(e.ToString());
+        }
         
         /* Dispose the src and dest sockets. */
         this.srcSocket.Dispose();
@@ -83,6 +101,12 @@ public class RemoteVideoServer : IDisposable
         var hdrBuf = new byte[headerSize];
         while (true)
         {
+            /* Wait for the writer to have a connection. */
+            await this.readerRelease.WaitAsync(ct);
+            
+            /* Send a byte to indicate we're ready. */
+            await SocketUtil.SendExactAsync(this.srcSocket, new ArraySegment<byte>(h264_PPS, 0, 1));
+            
             while (true)
             {
                 /* Wait for a frame to come in. */
@@ -115,13 +139,13 @@ public class RemoteVideoServer : IDisposable
                     }
 
                     if (readerStalled)
-                        await readerStallRelease.WaitAsync();
+                        await readerStallRelease.WaitAsync(ct);
                         
                     
                     /* Write the body into the video ring buffer. */
-                    videoBuffer.WriteAsync(async buf =>
+                    int received = await videoBuffer.WriteAsync(async buf =>
                     {
-                        int size = Math.Min(buf.Count, remaining);
+                        int size = Math.Min(Math.Min(buf.Count, remaining), MaxPartialFrameSize);
 
                         int r = await this.srcSocket.ReceiveAsync(buf[..size], ct);
                         if (r < 1)
@@ -134,14 +158,16 @@ public class RemoteVideoServer : IDisposable
 
                         return r;
                     });
+                    
+                    /* Add a record of the frame. */
+                    this.frameList.Enqueue(new FrameInfo()
+                    {
+                        DataSize = received
+                    });
+                    
+                    /* Advance the frame counter. */
+                    frameCounter.Release();
                 }
-                
-                /* Add a record of the frame. */
-                this.frameList.Enqueue(new FrameInfo()
-                {
-                    DataSize = bodySize,
-                    StartTimestamp = ts
-                });
             }
         }
     }
@@ -152,6 +178,9 @@ public class RemoteVideoServer : IDisposable
         {
             /* Wait for a client. */
             using var destSock = await this.destPort.AcceptAsync();
+            
+            /* Release the reader. */
+            this.readerRelease.Release();
             
             /* Send PPS and SPS NALs. */
             await SocketUtil.SendExactAsync(destSock, h264_SPS);
@@ -170,11 +199,11 @@ public class RemoteVideoServer : IDisposable
                 int remaining = (int)info.DataSize;
                 while (remaining > 0)
                 {
-                    this.videoBuffer.ReadAsync(async buf =>
+                    await this.videoBuffer.ReadAsync(async buf =>
                     {
                         int size = Math.Min(buf.Count, remaining);
 
-                        int r = await this.srcSocket.ReceiveAsync(buf[..size], ct);
+                        int r = await destSock.SendAsync(buf[..size], ct);
 
                         offset += r;
                         remaining -= r;
