@@ -8,6 +8,12 @@ using TmLibrary;
 
 namespace Test.RemoteVideo;
 
+/*
+ * I'll eventually implement a video player in the gui that natively works w/ the output
+ * from `cs`, but in the meantime this produces a tcp stream compatible w/ ffplay.
+ * The following ffplay command seems to work fine for playing from this feed:
+ * ffplay -f h264 -vf setpts=N/30/TB -fflags nobuffer tcp://127.0.0.1:$PORT
+ */
 public class RemoteVideoServer : IDisposable
 {
     private struct FrameInfo
