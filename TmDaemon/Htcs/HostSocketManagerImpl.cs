@@ -40,6 +40,8 @@ public class HostSocketManagerImpl : IHostSocketManager
         public abstract bool CanRead { get; }
         public abstract bool CanWrite { get; }
         public abstract bool CheckError { get; }
+
+        public bool HasReadSets => this.readSets.Count > 0;
         
         public HostSocketImplBase(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo)
         {
@@ -128,7 +130,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     {
         private int currentlyAccepting = 0;
         
-        public override bool CanRead  => this.currentlyAccepting == 0; // TODO?
+        public override bool CanRead  => this.currentlyAccepting == 0 && this.HasReadSets; // TODO?
         public override bool CanWrite => false;
         public override bool CheckError => false;
 

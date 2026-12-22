@@ -418,7 +418,7 @@ public class UsbTargetProvider : ITargetProvider
         }
     }
 
-    private async Task HandleDeviceUnplugged(DeviceLeftEventArgs e)
+    private void HandleDeviceUnplugged(DeviceLeftEventArgs e)
     {
         /* Bail if this device isn't registered as attached. */
         var devInfo = e.DeviceInfo.PortInfo.ToString();
@@ -468,7 +468,7 @@ public class UsbTargetProvider : ITargetProvider
                 try
 #endif
                 {
-                    await this.HandleDeviceUnplugged((DeviceLeftEventArgs)e);
+                    this.HandleDeviceUnplugged((DeviceLeftEventArgs)e);
                 }
 #if !DEBUG
                 catch (Exception except)
