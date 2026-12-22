@@ -187,13 +187,25 @@ public class HostSocketManagerImpl : IHostSocketManager
             public int flags;
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
+            public int sent;
 
-            public SendTask(ArraySegment<byte> buffer, int flags, CancellationToken ct)
+            public SendTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int sent)
             {
                 this.buffer = buffer;
                 this.flags = flags;
                 this.ct = ct;
+                this.sent = sent;
             }
+
+            public void Advance(int size)
+            {
+                Debug.Assert(size <= this.buffer.Count);
+                
+                this.sent += size;
+                this.buffer = this.buffer[size..];
+            }
+
+            public bool Finished => this.buffer.Count == 0;
         }
 
         private class RecvTask
@@ -202,13 +214,25 @@ public class HostSocketManagerImpl : IHostSocketManager
             public int flags;
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
+            public int received;
 
-            public RecvTask(ArraySegment<byte> buffer, int flags, CancellationToken ct)
+            public RecvTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int received)
             {
                 this.buffer = buffer;
                 this.flags = flags;
                 this.ct = ct;
+                this.received = received;
             }
+            
+            public void Advance(int size)
+            {
+                Debug.Assert(size <= this.buffer.Count);
+                
+                this.received += size;
+                this.buffer = this.buffer[size..];
+            }
+            
+            public bool Finished => this.buffer.Count == 0;
         }
 
         private readonly Queue<SendTask> sendQueue = new();
@@ -249,7 +273,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = sendLock.EnterScope();
-
+            
             /* Check if we hit an error. */
             if (this.sendQueue.Count == 0 && this.sendError != null)
             {
@@ -257,32 +281,37 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.sendError = null;
                 return CreateExceptionTask((ErrorCode)this.sendError);
             }
-            
-            /* Register a send task if we have other jobs or the send buffer is full. */
-            if (this.sendQueue.Count > 0 || this.sendBuffer.IsFull)
-            {
-                var task = new SendTask(buffer, flags, token);
-                
-                if (this.sendQueue.Count == 0)
-                    this.curSendTask = task;
-                else
-                    this.sendQueue.Enqueue(task);
 
-                return task.task.Task;
+            /* If this is the first / only task and the buffer isn't full, try immediately copying. */
+            int initialSent = 0;
+            if (this.sendQueue.Count == 0 && !this.sendBuffer.IsFull)
+            {
+                /* Check whether the buffer was emtpy. */
+                bool wasEmpty = this.sendBuffer.IsEmpty;
+            
+                /* Otherwise, we can send instantly. */
+                initialSent = this.CopyBufferToSendBuffer(buffer);
+            
+                /* Interrupt the worker thread if the send buffer was emtpy, but now has data. */
+                if (wasEmpty)
+                    this.parent.manager.InterruptWorker();
+            
+                /* Create + copmlete a task if we copied everything. */
+                if (initialSent == buffer.Count)
+                    return this.CreateFinishedTask(initialSent);
+
+                /* Advance the buffer. */
+                buffer = buffer[initialSent..];
             }
             
-            /* Check whether the buffer was emtpy. */
-            bool wasEmpty = this.sendBuffer.IsEmpty;
-            
-            /* Otherwise, we can send instantly. */
-            int written = this.CopyBufferToSendBuffer(buffer);
-            
-            /* Interrupt the worker thread if the send buffer was emtpy, but now has data. */
-            if (wasEmpty)
-                this.parent.manager.InterruptWorker();
-            
-            /* Create + copmlete a task. */
-            return this.CreateFinishedTask(written);
+            /* Register a send task if we have other jobs or the send buffer is full. */
+            var task = new SendTask(buffer, flags, token, initialSent);
+            if (this.sendQueue.Count == 0)
+                this.curSendTask = task;
+            else 
+                this.sendQueue.Enqueue(task);
+
+            return task.task.Task;
         }
 
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
@@ -300,38 +329,44 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.recvError = null;
                 return CreateExceptionTask((ErrorCode)this.sendError);
             }
-            
-            /* Register a recv task if we have other jobs or the recv buffer is empty. */
-            if (this.recvQueue.Count > 0 || this.recvBuffer.IsEmpty)
-            {
-                var task = new RecvTask(buffer, flags, token);
-                
-                if (this.recvQueue.Count == 0)
-                    this.curRecvTask = task;
-                else
-                    this.recvQueue.Enqueue(task);
 
-                return task.task.Task;
+            /* If this is the first/only task, try pulling data directly off the buffer. */
+            int initialReceived = 0;
+            if (this.recvQueue.Count == 0 && !this.recvBuffer.IsEmpty)
+            {
+                /* Check whether the recv buffer is full. */
+                bool wasFull = this.recvBuffer.IsFull;
+            
+                /* Otherwise, we can recv instantly. */
+                initialReceived = this.recvBuffer.Read(data =>
+                {
+                    int count = Math.Min(data.Count, buffer.Count);
+                    data.CopyTo(buffer[..count]);
+                    buffer = buffer[count..];
+                    return count;
+                });
+            
+                /* Interrupt the worker thread if the recv buffer was full, but now has free space. */
+                if (wasFull)
+                    this.parent.manager.InterruptWorker();
+            
+                /* Create + copmlete a task. */
+                if (initialReceived == buffer.Count)
+                    return this.CreateFinishedTask(initialReceived);
+
+                /* Advance the buffer. */
+                buffer = buffer[initialReceived..];
             }
             
-            /* Check whether the recv buffer is full. */
-            bool wasFull = this.recvBuffer.IsFull;
+            /* Register a recv task if we have other jobs or the recv buffer is empty. */
+            var task = new RecvTask(buffer, flags, token, initialReceived);
             
-            /* Otherwise, we can recv instantly. */
-            int read = this.recvBuffer.Read(data =>
-            {
-                int count = Math.Min(data.Count, buffer.Count);
-                data.CopyTo(buffer[..count]);
-                buffer = buffer[count..];
-                return count;
-            });
-            
-            /* Interrupt the worker thread if the recv buffer was full, but now has free space. */
-            if (wasFull)
-                this.parent.manager.InterruptWorker();
-            
-            /* Create + copmlete a task. */
-            return this.CreateFinishedTask(read);
+            if (this.recvQueue.Count == 0)
+                this.curRecvTask = task;
+            else
+                this.recvQueue.Enqueue(task);
+
+            return task.task.Task;
         }
 
         private int CopyBufferToSendBuffer(ArraySegment<byte> buffer)
@@ -364,50 +399,56 @@ public class HostSocketManagerImpl : IHostSocketManager
         {
             using var l = sendLock.EnterScope();
             
-            /* Send data from the send buffer. */
+            /* If the send buffer isn't empty, send from it. */
             bool sendMore = true;
-            try
+            if (!this.sendBuffer.IsEmpty)
             {
-                /* If the send buffer isn't empty, send from it. */
-                if (!this.sendBuffer.IsEmpty)
+                try
                 {
                     sendBuffer.Read(data => this.Socket.Send(data));
 
                     /* If it's still not empty, we must return. */
                     sendMore = this.sendBuffer.IsEmpty;
                 }
-
-            }
-            catch (SocketException e)
-            {
-                /* Sometimes Select is cringe and tags a socket as readable when it's not... so ignore this. */
-                if (e.SocketErrorCode != SocketError.WouldBlock)
+                catch (SocketException e)
                 {
-                    if (this.curSendTask != null)
-                        this.FinishSendTask(-1,
-                            new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
-                    else
-                        this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
+                    /* Sometimes Select is cringe and tags a socket as readable when it's not... so ignore this. */
+                    if (e.SocketErrorCode != SocketError.WouldBlock)
+                    {
+                        if (this.curSendTask != null)
+                            this.FinishSendTask(-1,
+                                new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                        else
+                            this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
 
-                    return;
+                        return;
+                    }
+
+                    sendMore = false;
                 }
-
-                sendMore = false;
             }
             
             /* Try sending data from the active task's buffer. */
-            int sent = 0;
             if (this.curSendTask != null && sendMore)
             {
                 try
                 {
-                    /* If we can still send data and we have an active task, send from its buffer. */
-                    int sent2 = this.Socket.Send(this.curSendTask.buffer);
-
-                    if (sent2 > 0)
+                    /* While we can still send data and we have active tasks, send from their buffer. */
+                    bool cont = true;
+                    while (this.curSendTask != null && cont)
                     {
-                        this.curSendTask.buffer = this.curSendTask.buffer[sent2..];
-                        sent += sent2;
+                        /* Sent from the buffer if data is available, otherwise skip sending (for 0 sized sends). */
+                        if (this.curSendTask.Finished)
+                        {
+                            int sent = this.Socket.Send(this.curSendTask.buffer);
+                            this.curSendTask.Advance(sent);
+                        }
+                        
+                        /* Check if the task is done now. */
+                        if (this.curSendTask.Finished)
+                            this.FinishSendTask(this.curSendTask.sent);
+                        else
+                            cont = false;
                     }
                 }
                 catch (SocketException e)
@@ -420,15 +461,24 @@ public class HostSocketManagerImpl : IHostSocketManager
                         return;
                     }
                 }
-
-                /* Try writing more into the send buffer. */
-                if (this.curSendTask.buffer.Count > 0)
-                    sent += this.CopyBufferToSendBuffer(this.curSendTask.buffer);
-            
-                if (sent != 0)
-                    this.FinishSendTask(sent);
             }
-
+            
+            /* Copy as many task buffers into the send buffer as possible. */
+            while (this.curSendTask != null && this.curSendTask.buffer.Count <= this.sendBuffer.Free)
+            {
+                /* Skip sending if this task is already finished (for 0 sized sends). */
+                if (!this.curSendTask.Finished)
+                {
+                    /* Try writing more into the send buffer. */
+                    int sent = this.CopyBufferToSendBuffer(this.curSendTask.buffer);
+                    Debug.Assert(sent == this.curSendTask.buffer.Count);
+                    this.curSendTask.Advance(sent);
+                }
+                Debug.Assert(this.curSendTask.Finished);
+                    
+                /* Finish the task. */
+                this.FinishSendTask(this.curSendTask.sent);
+            }
         }
 
         public override void OnReadReadyImpl()
@@ -444,10 +494,16 @@ public class HostSocketManagerImpl : IHostSocketManager
                     /* Receive data if the task requests any. */
                     int res = 0;
                     if (this.curRecvTask.buffer.Count > 0)
+                    {
                         res = this.Socket.Receive(this.curRecvTask.buffer);
+                        if (res > 1)
+                            throw new RecvShutdownException();
+
+                        this.curRecvTask.Advance(res);
+                    }
                     
                     /* Mark the task as finished. */
-                    this.FinishRecvTask(res);
+                    this.FinishRecvTask(this.curRecvTask.received);
                 }
                 
                 /* Try to receive data into the recv buffer. */
