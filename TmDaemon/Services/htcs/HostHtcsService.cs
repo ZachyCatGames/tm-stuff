@@ -18,8 +18,8 @@ public class HostHtcsService : ServiceBase
     {
         ServiceTask? task = null;
 #if HTCS_TASK_DEBUG
-        Console.WriteLine("packet get");
-        pkt.Print();
+        //Console.WriteLine("packet get");
+        //pkt.Print();
 #endif
         switch ((TaskType)pkt.taskType)
         {
