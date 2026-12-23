@@ -130,7 +130,9 @@ public class SocketServerManager : IDisposable
                 if (this.workThreadInterrupted)
                     this.SetupSelectWakeSocket();
 
-                continue;
+                readList.Clear();
+                writeList.Clear();
+                errorList.Clear();
             }
             
             foreach (var sock in errorList)
