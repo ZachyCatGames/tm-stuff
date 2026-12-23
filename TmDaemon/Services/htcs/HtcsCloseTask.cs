@@ -14,21 +14,21 @@ public class HtcsCloseTask : HtcsTaskBase
     protected override async Task Run()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
         Int32 fd;
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            pkt.Read(out fd);
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+                return;
+            }
         }
-        catch (IndexOutOfRangeException)
-        {
-            this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
-            pkt.Release();
-            return;
-        }
-        pkt.Release();
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Close on fd={0}", fd);

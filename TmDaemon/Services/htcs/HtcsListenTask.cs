@@ -14,22 +14,22 @@ public class HtcsListenTask : HtcsTaskBase
     protected override async Task Run()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
         Int32 fd, backlogCount;
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            pkt.Read(out fd);
-            pkt.Read(out backlogCount);
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                pkt.Read(out backlogCount);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+                return;
+            }
         }
-        catch (IndexOutOfRangeException)
-        {
-            pkt.Release();
-            await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
-            return;
-        }
-        pkt.Release();
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Listen on fd={0}", fd);

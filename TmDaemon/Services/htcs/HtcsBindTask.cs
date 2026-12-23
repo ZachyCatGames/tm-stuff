@@ -29,20 +29,22 @@ public class HtcsBindTask : HtcsTaskBase
     protected override async Task Run()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
         Request msg;
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            pkt.Read(out msg);
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out msg);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+                return;
+            }
         }
-        catch (IndexOutOfRangeException)
-        {
-            pkt.Release();
-            await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
-            return;
-        }
+
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Bind on fd={0}\n" +

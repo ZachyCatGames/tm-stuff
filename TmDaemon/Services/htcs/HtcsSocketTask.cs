@@ -14,10 +14,8 @@ public class HtcsSocketTask : HtcsTaskBase
     protected override async Task Run()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
         /* NOTE: This packet contains what I'm guessing is a fd placeholder? It's not of any use so we'll just ignore it. */
-        pkt.Release();
+        using (var pkt = await this.WaitForPacketByRef()) {}
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] CreateSocket");

@@ -44,7 +44,7 @@ public class HtcsSendTask : ServiceTask
         this.htcsManager = manager;
     }
 
-    async Task<bool> ProcessImpl(Packets.Packet pkt)
+    async Task<bool> ProcessImpl(Packet pkt)
     {
         /* Parse the packet header. */
         Request req;
@@ -110,13 +110,9 @@ public class HtcsSendTask : ServiceTask
         while (!done)
         {
             /* Wait for a packet. */
-            Packets.Packet pkt = await this.WaitForPacket();
-
-            /* Process the packet. */
-            done = await this.ProcessImpl(pkt);
-            
-            /* Release the packet. */
-            pkt.Release();
+            using (var pktRef = await this.WaitForPacketByRef())
+                /* Process the packet. */
+                done = await this.ProcessImpl(pktRef.Packet);
         }
     }
 

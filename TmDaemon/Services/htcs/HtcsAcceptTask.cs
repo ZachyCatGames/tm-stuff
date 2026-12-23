@@ -26,23 +26,23 @@ public class HtcsAcceptTask : HtcsTaskBase
     protected override async Task Run()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
         Int32 fd;
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            pkt.Read(out fd);
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+            }
+            catch
+            {
+                /* NOTE: Not sending the addr is fine on release fw, but will fail some assets on debug fw. */
+                await this.SendReply(-1, -1, ErrorCode.HTCS_EMSGSIZE, null);
+                return;
+            }
         }
-        catch
-        {
-            /* NOTE: Not sending the addr is fine on release fw, but will fail some assets on debug fw. */
-            await this.SendReply(-1, -1, ErrorCode.HTCS_EMSGSIZE, null);
-            pkt.Release();
-            return;
-        }
-        
-        pkt.Release();
+
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] Accept on fd={0}", fd);

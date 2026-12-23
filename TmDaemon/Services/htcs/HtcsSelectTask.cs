@@ -23,44 +23,43 @@ public class HtcsSelectTask : ServiceTask
         var errorList = new List<Int32>();
         
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            /* Parse the timeout. */
-            pkt.Read(out UInt64 tvSec);
-            pkt.Read(out UInt64 tvUsec);
-
-            /* Parse the fd lists. */
-            var parseListImpl = (List<int> list) =>
+            var pkt = pktRef.Packet;
+            try
             {
-                /* Read the file descriptor count. */
-                pkt.Read(out Int32 count);
+                /* Parse the timeout. */
+                pkt.Read(out UInt64 tvSec);
+                pkt.Read(out UInt64 tvUsec);
 
-                /* Read each file descriptor. */
-                for (Int32 i = 0; i < count; i++)
+                /* Parse the fd lists. */
+                var parseListImpl = (List<int> list) =>
                 {
-                    pkt.Read(out Int32 val);
-                    list.Add(val);
-                }
+                    /* Read the file descriptor count. */
+                    pkt.Read(out Int32 count);
 
-                /* Lists cannot contain more than 0x40 descriptors. */
-                if (list.Count > MaxDescriptorsPerList)
-                    throw new IndexOutOfRangeException();
-            };
-            parseListImpl(readList);
-            parseListImpl(writeList);
-            parseListImpl(errorList);
-        }
-        catch (IndexOutOfRangeException)
-        {
-            pkt.Release();
-            await this.SendError(ErrorCode.HTCS_EINVAL);
-            return;
+                    /* Read each file descriptor. */
+                    for (Int32 i = 0; i < count; i++)
+                    {
+                        pkt.Read(out Int32 val);
+                        list.Add(val);
+                    }
+
+                    /* Lists cannot contain more than 0x40 descriptors. */
+                    if (list.Count > MaxDescriptorsPerList)
+                        throw new IndexOutOfRangeException();
+                };
+                parseListImpl(readList);
+                parseListImpl(writeList);
+                parseListImpl(errorList);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendError(ErrorCode.HTCS_EINVAL);
+                return;
+            }
         }
 
-        pkt.Release();
-        
         /* Call Select on our manager. */
         Int32 retval;
         try

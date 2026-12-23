@@ -50,7 +50,7 @@ public class HostHtcsService : ServiceBase
             default:
                 Console.WriteLine("[htcs] Unknown Task Type:");
                 pkt.Print();
-                pkt.Release();
+                //pkt.Release();
                 break;
         }
 

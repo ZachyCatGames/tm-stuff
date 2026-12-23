@@ -33,29 +33,27 @@ public class HtcsRecvTask : ServiceTask
     async Task Process()
     {
         /* Receive info packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        int fd, flags;
+        Int32 fd, flags;
         Int64 remaining;
-        try
+        using (var pktRef = await this.WaitForPacketByRef())
         {
-            /* NOTE: Not using a struct b/c the alignment here is off. */
-            pkt.Read(out fd);
-            pkt.Read(out remaining);
-            pkt.Read(out flags);
-        }
-        catch (IndexOutOfRangeException)
-        {
-            pkt.Release();
+            var pkt = pktRef.Packet;
+            try
+            {
+                /* NOTE: Not using a struct b/c the alignment here is off. */
+                pkt.Read(out fd);
+                pkt.Read(out remaining);
+                pkt.Read(out flags);
+            }
+            catch (IndexOutOfRangeException)
+            {
 
-            var reply = await this.AllocSendPacketAsync();
-            this.WriteReplyHeader(reply, 0, -1, ErrorCode.HTCS_EMSGSIZE, false);
-            await this.SendPacketAsync(reply);
-            return;
+                var reply = await this.AllocSendPacketAsync();
+                this.WriteReplyHeader(reply, 0, -1, ErrorCode.HTCS_EMSGSIZE, false);
+                await this.SendPacketAsync(reply);
+                return;
+            }
         }
-        
-        /* Release the packet. */
-        pkt.Release();
 
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] recv: size={0}", remaining);
