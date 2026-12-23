@@ -1,46 +1,50 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostIOFlushTask : ServiceTask
+public class HostIOFlushTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostIOFlushTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.FlushFile, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostIOFlushTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.FlushFile, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            try
+            {
+                /* Parse the packet. */
+                pktRef.Packet.Read(out fd);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] FlushFile, fd={0}", fd);
 
         /* Try to flush the file. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             await this.mgr.FlushFileAsync((int)fd, GetCancelToken());
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in FlushFile:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0);
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send our reply. */
+        await this.SendReply(fd, err);
     }
 }

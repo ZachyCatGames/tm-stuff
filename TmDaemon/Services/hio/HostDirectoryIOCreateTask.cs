@@ -1,43 +1,53 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostDirectoryIOCreateTask : ServiceTask
+public class HostDirectoryIOCreateTask : HostIOTaskBase
 {
-    public HostDirectoryIOCreateTask(IService parent, uint taskId) : base(parent, TaskType.CreateDirectory, taskId, 0)
+    public HostDirectoryIOCreateTask(IService parent, uint taskId) : base(parent, TaskType.CreateDirectory, taskId)
     {}
     
     protected override async Task Run()
     {
         /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        string path = pkt.ReadString(0x301);
-        pkt.Release();
+        Int64 fd;
+        string path;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                path = pkt.ReadString(0x301);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] CreateDirectory, fd={0}", fd);
 
         /* Try to create the dir. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             HostFilesystemManager.CreateDirectory(path);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in CreateDirectory:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0); // unused
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }

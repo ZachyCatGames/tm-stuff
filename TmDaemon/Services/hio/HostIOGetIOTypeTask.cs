@@ -1,39 +1,53 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
 // IO type == directory entry type
-public class HostIOGetIOTypeTask : ServiceTask
+public class HostIOGetIOTypeTask : HostIOTaskBase
 {
-    public HostIOGetIOTypeTask(IService parent, uint taskId) : base(parent, TaskType.GetIOType, taskId, 0)
+    public HostIOGetIOTypeTask(IService parent, uint taskId) : base(parent, TaskType.GetIOType, taskId)
     {}
     
     protected override async Task Run()
     {
         /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        string path = pkt.ReadString(0x301);
-        pkt.Release();
+        Int64 fd, size;
+        string path;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                path = pkt.ReadString(0x301);
+                pkt.Read(out size);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] GetIOType, fd={0}", fd);
 
         /* Try to get the path's entry type. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         Int32 ioType = 0;
         try
         {
             ioType = HostFilesystemManager.GetIOType(path);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
-        catch (Exception excpt)
+        catch (Exception e)
         {
-            Console.WriteLine(excpt);
+            Console.WriteLine("[hio] Unknown exception in GetIOType:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
         
         if (ioType == -1)
@@ -42,14 +56,7 @@ public class HostIOGetIOTypeTask : ServiceTask
             err = HioErrorCode.PathNotFound;
         }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)ioType);
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err, ioType);
     }
 }

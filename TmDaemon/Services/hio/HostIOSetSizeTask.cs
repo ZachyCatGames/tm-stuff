@@ -1,25 +1,30 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostIOSetSizeTask : ServiceTask
+public class HostIOSetSizeTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostIOSetSizeTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.SetFileSize, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostIOSetSizeTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.SetFileSize, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-        
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Read(out Int64 size);
-        pkt.Release();
+        Int64 fd, size;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                pkt.Read(out size);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
         
         Console.WriteLine("[hio] Set file size, fd={0}", fd);
         
@@ -33,15 +38,13 @@ public class HostIOSetSizeTask : ServiceTask
         {
             err = excpt.error;
         }
-        
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0); // unused
-        
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in SetFileSize:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
+
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }

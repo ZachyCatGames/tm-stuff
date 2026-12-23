@@ -1,45 +1,55 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostDirectoryIODeleteTask : ServiceTask
+public class HostDirectoryIODeleteTask : HostIOTaskBase
 {
-
-    public HostDirectoryIODeleteTask(IService parent, uint taskId) : base(parent, TaskType.DeleteDirectory, taskId, 0)
+    public HostDirectoryIODeleteTask(IService parent, uint taskId) : base(parent, TaskType.DeleteDirectory, taskId)
     {}
     
     protected override async Task Run()
     {
         /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        string path = pkt.ReadString(0x301);
-        pkt.Read(out bool recursive);
-        pkt.Release();
+        Int64 fd;
+        string path;
+        bool recursive;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                path = pkt.ReadString(0x301);
+                pkt.Read(out recursive);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] DeleteDirectory, fd={0}", fd);
 
         /* Try to delete the dir. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             HostFilesystemManager.DeleteDirectory(path, recursive);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in DeleteDirectory:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0); // unused
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }

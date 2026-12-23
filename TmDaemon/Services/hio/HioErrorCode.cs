@@ -1,7 +1,7 @@
 
 namespace Test.Services.hio;
 
-public enum HioErrorCode {
+public enum HioErrorCode : Int32 {
     SuccessContinue         = 0,
     SuccessEnd              = 1,
     AllocationFailed        = 2,
@@ -28,5 +28,6 @@ public enum HioErrorCode {
     InvalidFileDescriptor   = 100,
     Unknown                 = 101,
     NotImplemented          = 102,
+    InvalidArgument         = 103,
 }
     

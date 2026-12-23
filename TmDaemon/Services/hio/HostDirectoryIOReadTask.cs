@@ -1,4 +1,4 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
@@ -15,19 +15,28 @@ public class HostDirectoryIOReadTask : ServiceTask
     {
         Packets.Packet pkt = await this.AllocSendPacketAsync();
         pkt.Write((Int32)err);
-        pkt.WriteHeader();
         await this.SendPacketAsync(pkt);
     }
 
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Read(out Int32 count);
-        pkt.Release();
+        Int64 fd;
+        Int32 count;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                pkt.Read(out count);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendErrorImpl(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] ReadDirectory, fd={0}", fd);
         
@@ -40,7 +49,15 @@ public class HostDirectoryIOReadTask : ServiceTask
         catch(HioException excpt)
         {
             /* Send an error back. */
-            this.SendErrorImpl(excpt.error);
+            await this.SendErrorImpl(excpt.error);
+            return;
+        }
+        catch(Exception e)
+        {
+            /* Send an error back. */
+            Console.WriteLine("[hio] Unknown exception in ReadDirectory:\n{0}", e);
+            DebugUtil.DebugBreak();
+            await this.SendErrorImpl(HioErrorCode.Unknown);
             return;
         }
         

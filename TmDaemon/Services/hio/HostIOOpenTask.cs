@@ -1,53 +1,56 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostIOOpenTask : ServiceTask
+public class HostIOOpenTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostIOOpenTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.OpenFile, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostIOOpenTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.OpenFile, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-        
-        /* Parse the packet. */
-        pkt.Read(out Int64 inFd);
-        string path = pkt.ReadString(0x301);
-        pkt.Read(out UInt32 mode);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fdIn;
+        UInt32 mode;
+        string path;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            var pkt = pktRef.Packet;
+            try
+            {
+                /* Parse the packet. */
+                pkt.Read(out fdIn);
+                path = pkt.ReadString(0x301);
+                pkt.Read(out mode);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
         
         Console.WriteLine("[hio] Opening file {0}", path);
         
         /* Try to open the file. */
         Int64 fd = -1;
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             fd = this.mgr.OpenFile(path, mode);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
-        catch (Exception excpt)
+        catch (Exception e)
         {
-            Console.WriteLine(excpt);
+            Console.WriteLine("[hio] Unknown exception in OpenFile:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
-        
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0);
-        
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }

@@ -17,38 +17,55 @@ public class HostIOWriteTask : ServiceTask
         bool done = false;
         while (!done)
         {
-            /* Get the packet. */
-            Packets.Packet pkt = await this.WaitForPacket();
-
-            /* Parse the packet. */
-            pkt.Read(out Int64 fd);
-            pkt.Read(out Int64 offset);
-            pkt.Read(out Int32 size);
-            pkt.Read(out bool atEnd);
-
-            Console.WriteLine("[hio] WriteFile, fd={0}, offs={1}, size={2}", fd, offset, size);
-
-            /* Try to read the file. */
-            err = HioErrorCode.SuccessContinue;
-            try
+            /* Get and parse a packet. */
+            Int64 fd, offset;
+            Int32 size;
+            bool atEnd;
+            using (var pktRef = await this.WaitForPacketByRef())
             {
-                await this.mgr.WriteFileAsync((int)fd, pkt.GetBuffer(), offset, Packets.Packet.HeaderSize + 0xD, size, GetCancelToken());
-            }
-            catch (HioException excpt)
-            {
-                err = excpt.error;
-                size = 0;
-            }
-            catch (Exception excpt)
-            {
-                Console.WriteLine(excpt);
+                /* Parse the packet. */
+                var pkt = pktRef.Packet;
+                try
+                {
+                    pkt.Read(out fd);
+                    pkt.Read(out offset);
+                    pkt.Read(out size);
+                    pkt.Read(out atEnd);
+                }
+                catch (IndexOutOfRangeException)
+                {
+                    /* Setup our reply. */
+                    Packets.Packet r = await this.AllocSendPacketAsync();
+                    r.isInitiate = false;
+                    r.Write(0); // unused
+                    r.Write(HioErrorCode.InvalidArgument);
+
+                    /* Send the reply. */
+                    await this.SendPacketAsync(r);
+                    return;
+                }
+
+                Console.WriteLine("[hio] WriteFile, fd={0}, offs={1}, size={2}", fd, offset, size);
+
+                /* Try to read the file. */
+                err = HioErrorCode.SuccessContinue;
+                try
+                {
+                    await this.mgr.WriteFileAsync((int)fd, pkt.GetBuffer(), offset, Packets.Packet.HeaderSize + 0xD, size, GetCancelToken());
+                }
+                catch (HioException excpt)
+                {
+                    err = excpt.error;
+                    size = 0;
+                }
+                catch (Exception excpt)
+                {
+                    Console.WriteLine(excpt);
+                }
             }
 
             /* Advance total written size. */
             totalWritten += size;
-
-            /* Release the packet. */
-            pkt.Release();
 
             if (atEnd)
                 err = HioErrorCode.SuccessEnd;
@@ -68,7 +85,7 @@ public class HostIOWriteTask : ServiceTask
         Packets.Packet reply = await this.AllocSendPacketAsync();
         reply.isInitiate = false;
         reply.Write(totalWritten); // unused
-        reply.Write((Int32)err);
+        reply.Write(err);
 
         /* Send the reply. */
         await this.SendPacketAsync(reply);

@@ -1,47 +1,51 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostIOGetPriorityTask : ServiceTask
+public class HostIOGetPriorityTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostIOGetPriorityTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.GetPriorityForFile, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostIOGetPriorityTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.GetPriorityForFile, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            try
+            {
+                /* Parse the packet. */
+                pktRef.Packet.Read(out fd);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] GetPriorityForFile, fd={0}", fd);
 
         /* Try to set the file's priority. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         Int32 prio = -1;
         try
         {
             prio = this.mgr.GetPriorityForFile((int)fd);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in GetPriorityForFile:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((Int64)prio); // target casts to s32 again
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err, prio);
     }
 }

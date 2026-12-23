@@ -1,47 +1,53 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostDirectoryIOSetPriorityTask : ServiceTask
+public class HostDirectoryIOSetPriorityTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostDirectoryIOSetPriorityTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.SetPriorityForDirectory, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostDirectoryIOSetPriorityTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.SetPriorityForDirectory, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Read(out Int32 prio);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd;
+        Int32 prio;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                pkt.Read(out prio);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] SetPriorityForDirectory, fd={0}", fd);
 
         /* Try to set the dir's priority. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             this.mgr.SetPriorityForDirectory((int)fd, prio);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in SetPriorityForDirectory:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0); // unused
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }

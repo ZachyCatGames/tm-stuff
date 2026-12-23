@@ -1,47 +1,51 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostDirectoryIOGetEntryCountTask : ServiceTask
+public class HostDirectoryIOGetEntryCountTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostDirectoryIOGetEntryCountTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, TaskType.GetDirectoryEntryCount, taskId, 0)
-    {
-        this.mgr = mgr;
-    }
+    public HostDirectoryIOGetEntryCountTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.GetDirectoryEntryCount, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            try
+            {
+                pktRef.Packet.Read(out fd);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] GetDirectoryEntryCount, fd={0}", fd);
 
         /* Try to get the dir's entry count. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         Int64 count = -1;
         try
         {
             count = this.mgr.GetDirectoryEntryCount((int)fd);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in GetDirectoryEntryCount:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write(count);
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err, count);
     }
 }

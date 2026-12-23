@@ -1,4 +1,5 @@
-
+using TmLibrary;
+using TmLibrary.nn.cs;
 
 namespace Test.Services.hio;
 
@@ -13,14 +14,29 @@ public class HostIOReadTask : ServiceTask
 
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-        
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        pkt.Read(out Int64 offset);
-        pkt.Read(out Int64 reamining);
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd, offset, reamining;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            var pkt = pktRef.Packet;
+            try
+            {
+                /* Parse the packet. */
+                pkt.Read(out fd);
+                pkt.Read(out offset);
+                pkt.Read(out reamining);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                /* Setup and send a reply. */
+                var r = await this.AllocSendPacketAsync();
+                r.isInitiate = false;
+                r.Write((Int32)0);
+                r.Write((Int32)HioErrorCode.InvalidArgument);
+                await this.SendPacketAsync(r);
+                return;
+            }
+        }
         
         Console.WriteLine("[hio] ReadFile, fd={0}", fd);
 
@@ -46,9 +62,12 @@ public class HostIOReadTask : ServiceTask
                 err = excpt.error;
                 curSize = 0;
             }
-            catch (Exception excpt)
+            catch (Exception e)
             {
-                Console.WriteLine(excpt);
+                Console.WriteLine("[hio] Unknown exception in ReadFile:\n{0}", e);
+                DebugUtil.DebugBreak();
+                err = HioErrorCode.Unknown;
+                curSize = 0;
             }
             
             Console.WriteLine("Cringe");

@@ -1,47 +1,47 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostDirectoryIOCloseTask : ServiceTask
+public class HostDirectoryIOCloseTask : HostIOTaskBaseWithManager
 {
-    HostFilesystemManager mgr;
-    
-    public HostDirectoryIOCloseTask(IService parent, HostFilesystemManager hostfsMgr, uint taskId) : base(parent, TaskType.CloseDirectory, taskId, 0)
-    {
-        mgr = hostfsMgr;
-    }
+    public HostDirectoryIOCloseTask(IService parent, HostFilesystemManager mgr, uint taskId) : base(parent, mgr, TaskType.CloseDirectory, taskId)
+    {}
     
     protected override async Task Run()
     {
-        /* Get packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-        
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        
-        /* Release the packet. */
-        pkt.Release();
+        /* Get and parse a packet. */
+        Int64 fd;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            try
+            {
+                /* Parse the packet. */
+                pktRef.Packet.Read(out fd);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
         
         /* Close the directory. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try {
             this.mgr.CloseDirectory((int)fd);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
-        
-        /* Allocate a reply packet. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        
-        /* Setup the reply. */
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((Int32)err);
-        reply.Write((Int64)0);
-        
-        /* Send it. */
-        await this.SendPacketAsync(reply);
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in CloseDirectory:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
+
+        /* Send our reply. */
+        await this.SendReply(fd, err);
     }
 }

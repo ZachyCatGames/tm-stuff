@@ -1,4 +1,4 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
@@ -10,25 +10,53 @@ public class HostIOGetFileTimeStampTask : ServiceTask
     protected override async Task Run()
     {
         /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
+        Int64 fd, size;
+        string path;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                path = pkt.ReadString(0x301);
+                pkt.Read(out size);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                /* Setup a reply. */
+                Packets.Packet r = await this.AllocSendPacketAsync();
+                r.isInitiate = false;
+                r.Write(-1);
+                r.Write(HioErrorCode.InvalidArgument);
+                r.Write((Int64)0);
+                r.Write((Int64)0);
+                r.Write((Int64)0);
 
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        string path = pkt.ReadString(0x301);
-        pkt.Release();
+                /* Send the reply. */
+                await this.SendPacketAsync(r);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] GetFileTimeStamp, fd={0}", fd);
 
         /* Try to delete the file. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         FileTimeStamp ft = new(0,0,0);
         try
         {
             ft = HostFilesystemManager.GetFileTimeStamp(path);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in GetFileTimeStamp:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
 
         /* Setup a reply. */

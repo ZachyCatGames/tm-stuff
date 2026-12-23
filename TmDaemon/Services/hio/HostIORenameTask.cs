@@ -1,44 +1,53 @@
-
+using TmLibrary;
 
 namespace Test.Services.hio;
 
-public class HostIORenameTask : ServiceTask
+public class HostIORenameTask : HostIOTaskBase
 {
-    public HostIORenameTask(IService parent, uint taskId) : base(parent, TaskType.RenameFile, taskId, 0)
+    public HostIORenameTask(IService parent, uint taskId) : base(parent, TaskType.RenameFile, taskId)
     {}
     
     protected override async Task Run()
     {
-        /* Get the packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-
-        /* Parse the packet. */
-        pkt.Read(out Int64 fd);
-        string src = pkt.ReadString(0x301);
-        string dst = pkt.ReadString(0x301);
-        pkt.Release();
+        Int64 fd;
+        string src, dst;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            /* Parse the packet. */
+            var pkt = pktRef.Packet;
+            try
+            {
+                pkt.Read(out fd);
+                src = pkt.ReadString(0x301);
+                dst = pkt.ReadString(0x301);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                await this.SendReply(HioErrorCode.InvalidArgument);
+                return;
+            }
+        }
 
         Console.WriteLine("[hio] RenameFile, src={0}, dst={1}", src, dst);
 
         /* Try to rename the file. */
-        HioErrorCode err = HioErrorCode.SuccessEnd;
+        HioErrorCode err = HioErrorCode.Unknown;
         try
         {
             HostFilesystemManager.RenameFile(src, dst);
+            err = HioErrorCode.SuccessEnd;
         }
         catch (HioException excpt)
         {
             err = excpt.error;
         }
+        catch (Exception e)
+        {
+            Console.WriteLine("[hio] Unknown exception in RenameFile:\n{0}", e);
+            DebugUtil.DebugBreak();
+        }
 
-        /* Setup a reply. */
-        Packets.Packet reply = await this.AllocSendPacketAsync();
-        reply.isInitiate = false;
-        reply.Write(fd);
-        reply.Write((UInt32)err);
-        reply.Write((UInt64)0); // unused
-
-        /* Send the reply. */
-        await this.SendPacketAsync(reply);
+        /* Send a reply. */
+        await this.SendReply(fd, err);
     }
 }
