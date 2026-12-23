@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using Test.htcs;
 using Test.Htcs;
 
 namespace Test.Services.htcs;
@@ -105,9 +104,9 @@ public class HtcsSocketManager : IDisposable
             }
         }
         
-        public PortInfo Info
+        public HtcsEndPoint Info
         {
-            get => new PortInfo { Ip = 0x0100007F, Port = (ushort)this.ep.Port, PeerName = this.peerName, PortName = this.portName };
+            get => new HtcsEndPoint { Ip = 0x0100007F, Port = (ushort)this.ep.Port, PeerName = this.peerName, PortName = this.portName };
         }
     }
 
@@ -238,7 +237,7 @@ public class HtcsSocketManager : IDisposable
 
     public async Task<AsyncLockHolder> AcquireLockAsync() => await AsyncLockHolder.EnterAsync(socketsLock);
     
-    public PortInfo? GetPortInfoByName(string portName)
+    public HtcsEndPoint? GetEndPointByName(string portName)
     {
         var port = this.FindPortByName(portName);
         if (port is not null)
@@ -278,7 +277,7 @@ public class HtcsSocketManager : IDisposable
     }
 
     /* I should not be allowed to use one-liners */
-    public List<PortInfo> GetPortInfos(int maxCount) => this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.Info);
+    public List<HtcsEndPoint> GetEndPoints(int maxCount) => this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.Info);
 
     public int CreateSocket()
     {

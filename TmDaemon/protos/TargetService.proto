@@ -71,7 +71,7 @@ message QueryHtcsPortByNameRequest {
 
 message QueryHtcsPortByNameReply {
   TargetResult result = 1;
-  htcs.PortInfo info  = 2;
+  Htcs.HtcsEndPoint info  = 2;
 }
 
 message CloseTargetRequest {
@@ -98,7 +98,7 @@ message QueryHtcsPortInfosRequest {
 
 message QueryHtcsPortInfosReply {
   TargetResult result = 1;
-  repeated htcs.PortInfo infos = 2;
+  repeated Htcs.HtcsEndPoint infos = 2;
 }
 
 message GetHtcsPortUpdateRequest {
@@ -108,7 +108,7 @@ message GetHtcsPortUpdateRequest {
 
 message GetHtcsPortUpdateReply {
   TargetResult result  = 1;
-  htcs.PortEvent event = 2;
+  Htcs.PortEvent event = 2;
 }
 
 message StartRemoteVideoRequest {

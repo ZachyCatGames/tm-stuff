@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 using Test.Services.htcs;
-using Test.htcs;
+using Test.Htcs;
 
 namespace Test.Target;
 

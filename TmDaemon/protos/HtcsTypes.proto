@@ -1,10 +1,10 @@
 syntax = "proto3";
 
-option csharp_namespace = "Test.htcs";
+option csharp_namespace = "Test.Htcs";
 
-package test.htcs;
+package test.Htcs;
 
-message PortInfo {
+message HtcsEndPoint {
   string peerName = 1;
   string portName = 2;
   uint32 ip       = 3;
@@ -17,6 +17,6 @@ enum PortEventType {
 }
 
 message PortEvent {
-  PortInfo info      = 1;
+  HtcsEndPoint info      = 1;
   PortEventType type = 2;
 }

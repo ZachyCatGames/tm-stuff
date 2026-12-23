@@ -1,4 +1,3 @@
-using Test.htcs;
 
 namespace Test.Htcs;
 
@@ -6,9 +5,9 @@ public interface IHostSocket : IDisposable
 {
     public void Dispose();
 
-    public HostSocketType GetPortType();
+    public HostSocketType GetSocketType();
 
-    public PortInfo GetPortInfo();
+    public HtcsEndPoint GetEndPoint();
 
     public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token);
     

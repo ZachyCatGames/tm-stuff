@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Security.AccessControl;
-using Test.htcs;
 using Test.Htcs;
 using Test.RemoteVideo;
 using Test.Services;
@@ -235,11 +234,11 @@ public class Target : IDisposable
         return TargetResult.Success;
     }
 
-    public PortInfo? QueryHtcsPortByName(string portName) => this.targetSocketManager.GetPortInfoByName(portName);
+    public HtcsEndPoint? QueryHtcsPortByName(string portName) => this.targetSocketManager.GetPortInfoByName(portName);
 
     public int QueryHtcsPortCount() => this.targetSocketManager.PortCount;
 
-    public List<PortInfo> QueryHtcsPortInfos(int maxCount) => this.targetSocketManager.GetPortInfos(maxCount);
+    public List<HtcsEndPoint> QueryHtcsPortInfos(int maxCount) => this.targetSocketManager.GetPortInfos(maxCount);
 
     public async Task<(TargetResult, PortEvent?)> GetHtcsPortUpdateAsync(int contextId, CancellationToken cancelToken)
     {

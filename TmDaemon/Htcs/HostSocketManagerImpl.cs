@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Test.htcs;
 using System.Net;
 using System.Net.Sockets;
 using Test.Services.htcs;
@@ -31,7 +30,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     private abstract class HostSocketImplBase : ISocket, IHostSocket
     {
         protected HostSocketManagerImpl parent;
-        private PortInfo portInfo;
+        private HtcsEndPoint endPoint;
 
         private List<SelectSet> readSets = new();
         private List<SelectSet> writeSets = new();
@@ -45,10 +44,10 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public bool HasReadSets => this.readSets.Count > 0;
         
-        public HostSocketImplBase(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo)
+        public HostSocketImplBase(HostSocketManagerImpl parent, Socket socket, HtcsEndPoint endPoint)
         {
             this.parent = parent;
-            this.portInfo = portInfo;
+            this.endPoint = endPoint;
             this.Socket = socket;
         }
 
@@ -58,9 +57,9 @@ public class HostSocketManagerImpl : IHostSocketManager
         public abstract void Dispose();
         public abstract void DisposeImpl();
         
-        public abstract HostSocketType GetPortType();
+        public abstract HostSocketType GetSocketType();
         
-        public PortInfo GetPortInfo() => this.portInfo;
+        public HtcsEndPoint GetEndPoint() => this.endPoint;
         
         public abstract Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token);
     
@@ -69,7 +68,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         public abstract Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
         public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
 
-        public SockAddrHtcs GetAddress() => new SockAddrHtcs(HtcsAddressFamily.Htcs, this.portInfo.PeerName, this.portInfo.PortName);
+        public SockAddrHtcs GetAddress() => new SockAddrHtcs(HtcsAddressFamily.Htcs, this.endPoint.PeerName, this.endPoint.PortName);
         
         /* ISocket stuff. */
         public void OnReadReady()
@@ -139,7 +138,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override bool CanWrite => false;
         public override bool CheckError => false;
 
-        public HostPortSocket(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo) : base(parent, socket, portInfo) {}
+        public HostPortSocket(HostSocketManagerImpl parent, Socket socket, HtcsEndPoint endPoint) : base(parent, socket, endPoint) {}
 
         public override void Dispose()
         {
@@ -156,7 +155,7 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public override void DisposeImpl() => this.Socket.Dispose();
         
-        public override HostSocketType GetPortType() => HostSocketType.Port;
+        public override HostSocketType GetSocketType() => HostSocketType.Port;
 
         public override async Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token)
         {
@@ -317,7 +316,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override bool CanWrite => !this.sendBuffer.IsEmpty && this.recvError == null; // data available from target
         public override bool CheckError => false;
         
-        public HostSessionSocket(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo) : base(parent, socket, portInfo) {}
+        public HostSessionSocket(HostSocketManagerImpl parent, Socket socket, HtcsEndPoint endPoint) : base(parent, socket, endPoint) {}
         
         public override void Dispose()
         {
@@ -346,7 +345,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.Socket.Dispose();
         }
         
-        public override HostSocketType GetPortType() => HostSocketType.Session;
+        public override HostSocketType GetSocketType() => HostSocketType.Session;
         
         public override Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_EINVAL);
     
@@ -861,7 +860,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         /* Get port info. */
         var ep = (IPEndPoint)rawSock.LocalEndPoint;
-        var info = new PortInfo()
+        var info = new HtcsEndPoint()
         {
             Ip = 0x0100007F,
             Port = (uint)ep.Port,
@@ -1022,7 +1021,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     private HostSessionSocket RegisterSessionImpl(Socket rawSock)
     {
         var ep = (IPEndPoint)rawSock.RemoteEndPoint;
-        var info = new PortInfo()
+        var info = new HtcsEndPoint()
         {
             Ip = 0x0100007F,
             Port = (uint)ep.Port,

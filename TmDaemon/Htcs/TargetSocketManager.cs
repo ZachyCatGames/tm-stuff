@@ -1,4 +1,3 @@
-using Test.htcs;
 
 namespace Test.Htcs;
 
@@ -8,9 +7,9 @@ public class TargetSocketManager : IDisposable
     {
         public void Dispose() {}
         
-        public HostSocketType GetPortType() => HostSocketType.Unbound;
+        public HostSocketType GetSocketType() => HostSocketType.Unbound;
 
-        public PortInfo GetPortInfo() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public HtcsEndPoint GetEndPoint() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         
         public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
@@ -54,14 +53,14 @@ public class TargetSocketManager : IDisposable
     
     private bool DoesPortNameExist(string portName) => this.FindPortByName(portName) != null;
 
-    private SocketInfo? FindPortByName(string portName) => targetPorts.Find((sock) => sock.socket.GetPortInfo().PortName == portName);
+    private SocketInfo? FindPortByName(string portName) => targetPorts.Find((sock) => sock.socket.GetEndPoint().PortName == portName);
 
     
-    public PortInfo? GetPortInfoByName(string portName)
+    public HtcsEndPoint? GetPortInfoByName(string portName)
     {
         var port = this.FindPortByName(portName);
         if (port is not null)
-            return port?.socket.GetPortInfo();
+            return port?.socket.GetEndPoint();
 
         return null;
     }
@@ -75,7 +74,7 @@ public class TargetSocketManager : IDisposable
             return;
 
         /* Push creation events for all current target ports. */
-        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.socket.GetPortInfo(), Type = PortEventType.Added }));
+        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.socket.GetEndPoint(), Type = PortEventType.Added }));
 
         /* Register the callback. */
         this.portEvObservers.Add(callback);
@@ -88,10 +87,10 @@ public class TargetSocketManager : IDisposable
     }
 
     /* I should not be allowed to use one-liners */
-    public List<PortInfo> GetPortInfos(int maxCount)
+    public List<HtcsEndPoint> GetPortInfos(int maxCount)
     {
         using var l = socketsLock.EnterScope();
-        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetPortInfo());
+        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetEndPoint());
     }
 
     private SocketInfo GetSocketOrThrowUnsafe(int fd)
@@ -135,12 +134,12 @@ public class TargetSocketManager : IDisposable
     private void CloseImpl(int fd, SocketInfo sock)
     {
         /* Remove it from our local port list if it's a port. */
-        if (sock.socket.GetPortType() == HostSocketType.Port)
+        if (sock.socket.GetSocketType() == HostSocketType.Port)
         {
             this.targetPorts.Remove(sock);
             
             /* Send an event to each port even observer. */
-            this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = sock.socket.GetPortInfo(), Type = PortEventType.Added }));
+            this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = sock.socket.GetEndPoint(), Type = PortEventType.Added }));
         }
         
         /* Deallocate the file descriptor. */
@@ -188,7 +187,7 @@ public class TargetSocketManager : IDisposable
         var sock = this.GetSocketOrThrow(fd).socket;
         
         /* It must not be unbound. */
-        if (sock.GetPortType() != HostSocketType.Unbound)
+        if (sock.GetSocketType() != HostSocketType.Unbound)
             throw new HtcsException(ErrorCode.HTCS_EINVAL);
         
         /* Create a new port. */
@@ -200,7 +199,7 @@ public class TargetSocketManager : IDisposable
         this.targetPorts.Add(info);
         
         /* Notify all listeners of the new port. */
-        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetPortInfo(), Type = PortEventType.Added }));
+        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetEndPoint(), Type = PortEventType.Added }));
     }
 
     public void Listen(int fd, int backlogCount)
@@ -239,7 +238,7 @@ public class TargetSocketManager : IDisposable
         var sock = this.GetSocketOrThrow(fd);
         
         /* It must not be unbound. */
-        if (sock.socket.GetPortType() != HostSocketType.Unbound)
+        if (sock.socket.GetSocketType() != HostSocketType.Unbound)
             throw new HtcsException(ErrorCode.HTCS_EISCONN);
         
         /* Try to create a connection. */

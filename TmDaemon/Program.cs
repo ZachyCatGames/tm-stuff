@@ -11,7 +11,6 @@ using LibUsbDotNet.Main;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Test;
-using Test.htcs;
 using Test.Packets;
 using Test.Target;
 using Test.TargetManager;
