@@ -160,7 +160,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     private class HostPortSocket : HostSocketImplBase
     {
         private int currentlyAccepting = 0;
-        
+        private int backlog = -1;
         private bool closed = false;
         
         public override bool CanRead  => this.currentlyAccepting == 0 && this.HasReadSets; // TODO?
@@ -188,8 +188,19 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public override async Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token)
         {
-            /* Increment the number of current accept tasks. */
-            Interlocked.Increment(ref this.currentlyAccepting);
+            /* Listen must have been called. */
+            if (this.backlog < 0)
+                throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+
+            /* Increment the number of current accept tasks, make sure we're below the backlog size. */
+            if (Interlocked.Increment(ref this.currentlyAccepting) > backlog && backlog > 0)
+            {
+                /* Decrease back. */
+                Interlocked.Decrement(ref this.currentlyAccepting);
+
+                /* Return CONNREFUSED. */
+                throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
+            }
             
             /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
             Socket rawSock;
@@ -223,7 +234,15 @@ public class HostSocketManagerImpl : IHostSocketManager
             return (sock, sock.GetAddress());
         }
 
-        public override void Listen(int backlog) => this.Socket.Listen(backlog);
+        public override void Listen(int backlog)
+        {
+            /* Raise to 0 if below 0. */
+            if (backlog < 0)
+                backlog = 0;
+
+            this.backlog = backlog;
+            this.Socket.Listen(backlog);
+        }
         
         public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
