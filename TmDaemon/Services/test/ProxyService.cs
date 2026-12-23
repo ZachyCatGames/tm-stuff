@@ -23,7 +23,7 @@ public class ProxyService : ServiceBase
 
         protected override async Task Run()
         {
-            Packets.Packet pkt = await WaitForPacket();
+            Packet pkt = await this.WaitForPacket();
             await ((ProxyService)this.parent).sendPackets.AddAsync(pkt);
         }
     }

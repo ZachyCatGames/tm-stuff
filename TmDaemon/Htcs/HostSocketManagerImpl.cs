@@ -31,14 +31,15 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private abstract class HostSocketImplBase : ISocket, IHostSocket
     {
-        protected HostSocketManagerImpl parent;
+        protected readonly HostSocketManagerImpl parent;
         
-        private HtcsEndPoint localEndPoint;
-        private HtcsEndPoint? remoteEndPoint;
+        private readonly HtcsEndPoint localEndPoint;
+        private readonly HtcsEndPoint? remoteEndPoint;
 
-        private List<SelectSet> readSets = new();
-        private List<SelectSet> writeSets = new();
-        private List<SelectSet> exceptionSets = new();
+        private readonly Lock selectSetsLock = new();
+        private readonly List<SelectSet> readSets = new();
+        private readonly List<SelectSet> writeSets = new();
+        private readonly List<SelectSet> exceptionSets = new();
         
         public Socket Socket { get; init; }
         
@@ -80,18 +81,24 @@ public class HostSocketManagerImpl : IHostSocketManager
         public void OnReadReady()
         {
             /* Add to select set if idle. */
-            if (this.IsReadIdle(true))
-                this.FinishReadSelectSets();
-            
+            lock (this.selectSetsLock)
+            {
+                if (this.IsReadIdle(true))
+                    this.FinishReadSelectSets();
+            }
+
             this.OnReadReadyImpl();
         }
 
         public void OnWriteRead()
         {
             /* Add to select set if idle. */
-            if (this.IsWriteIdle(true))
-                this.FinishWriteSelectSets();
-            
+            lock (this.selectSetsLock)
+            {
+                if (this.IsWriteIdle(true))
+                    this.FinishWriteSelectSets();
+            }
+
             this.OnWriteReadyImpl();
         }
         
@@ -106,30 +113,46 @@ public class HostSocketManagerImpl : IHostSocketManager
         public bool SockWriteReady => this.Socket.Poll(0, SelectMode.SelectWrite);
         public bool SockErrorReady => this.Socket.Poll(0, SelectMode.SelectError);
         
-        public void RegisterReadSelectSet(SelectSet set)  => this.readSets.Add(set);
-        public void RegisterWriteSelectSet(SelectSet set) => this.writeSets.Add(set);
-        public void RegisterErrorSelectSet(SelectSet set) => this.exceptionSets.Add(set);
+        public void RegisterReadSelectSet(SelectSet set)  => this.RegisterSelectSetImpl(this.readSets, set);
+        public void RegisterWriteSelectSet(SelectSet set) => this.RegisterSelectSetImpl(this.writeSets, set);
+        public void RegisterErrorSelectSet(SelectSet set) => this.RegisterSelectSetImpl(this.exceptionSets, set);
         
-        public void UnregisterReadSelectSet(SelectSet set)  => this.readSets.Remove(set);
-        public void UnregisterWriteSelectSet(SelectSet set) => this.writeSets.Remove(set);
-        public void UnregisterErrorSelectSet(SelectSet set) => this.exceptionSets.Remove(set);
+        public void UnregisterReadSelectSet(SelectSet set)  => this.UnregisterSelectSetImpl(this.readSets, set);
+        public void UnregisterWriteSelectSet(SelectSet set) => this.UnregisterSelectSetImpl(this.writeSets, set);
+        public void UnregisterErrorSelectSet(SelectSet set) => this.UnregisterSelectSetImpl(this.exceptionSets, set);
         
-        public void FinishReadSelectSets() => this.FinishSelectSetsImpl(this.readSets,       x => x.read.Add(this));
+        public void FinishReadSelectSets()  => this.FinishSelectSetsImpl(this.readSets,      x => x.read.Add(this));
         public void FinishWriteSelectSets() => this.FinishSelectSetsImpl(this.writeSets,     x => x.write.Add(this));
         public void FinishErrorSelectSets() => this.FinishSelectSetsImpl(this.exceptionSets, x => x.exception.Add(this));
+
+        private void RegisterSelectSetImpl(List<SelectSet> sets, SelectSet set)
+        {
+            lock (this.selectSetsLock)
+                sets.Add(set);
+        }
+
+        private void UnregisterSelectSetImpl(List<SelectSet> sets, SelectSet set)
+        {
+            lock (this.selectSetsLock)
+                sets.Remove(set);
+        }
 
         private delegate void InsertFunc(SelectSet s);
         private void FinishSelectSetsImpl(List<SelectSet> selectSets, InsertFunc insertFunc)
         {
-            foreach (var set in selectSets)
+            lock (this.selectSetsLock)
             {
-                insertFunc(set);
-                if (!set.finished)
+                foreach (var set in selectSets)
                 {
-                    set.finished = true;
-                    this.parent.FinishSelectSet(set);
+                    insertFunc(set);
+                    if (!set.finished)
+                    {
+                        set.finished = true;
+                        this.parent.FinishSelectSet(set);
+                    }
                 }
             }
+
         }
     }
     
@@ -156,7 +179,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.closed = true;
             
             /* Queue ourself for destruction. */
-            this.parent.UnregisterPortImpl(this);
+            this.parent.UnregisterPort(this);
         }
 
         public override void DisposeImpl() => this.Socket.Dispose();
@@ -192,7 +215,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
             
             /* Register the new session. */
-            var sock = this.parent.RegisterSessionImpl(rawSock, this.GetLocalEndPoint().PeerName);
+            var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
             
             /* Decrement the number of current accept tasks. */
             Interlocked.Decrement(ref this.currentlyAccepting);
@@ -344,7 +367,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.closed = true;
             
             /* Queue ourself for destruction. */
-            this.parent.UnregisterSessionImpl(this);
+            this.parent.UnregisterSession(this);
         }
 
         public override void DisposeImpl()
@@ -353,9 +376,9 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Finish all tasks w/ EBADF. */
             while (this.curSendTask != null)
-                this.FinishSendTask(-1, new HtcsException(ErrorCode.HTCS_EBADF));
+                this.FinishSendTaskUnsafe(-1, new HtcsException(ErrorCode.HTCS_EBADF));
             while (this.curRecvTask != null)
-                this.FinishRecvTask(-1, new HtcsException(ErrorCode.HTCS_EBADF));
+                this.FinishRecvTaskUnsafe(-1, new HtcsException(ErrorCode.HTCS_EBADF));
             
             /* Destroy our socket. */
             this.Socket.Dispose();
@@ -403,7 +426,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                 bool wasEmpty = this.sendBuffer.IsEmpty;
             
                 /* Otherwise, we can send instantly. */
-                initialSent = this.CopyBufferToSendBuffer(buffer);
+                initialSent = this.CopyBufferToSendBufferUnsafe(buffer);
             
                 /* Interrupt the worker thread if the send buffer was emtpy, but now has data. */
                 if (wasEmpty)
@@ -570,7 +593,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
         }
 
-        private int CopyBufferToSendBuffer(ArraySegment<byte> buffer)
+        private int CopyBufferToSendBufferUnsafe(ArraySegment<byte> buffer)
         {
             int written = this.sendBuffer.Write(data =>
             {
@@ -617,7 +640,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                     if (e.SocketErrorCode != SocketError.WouldBlock)
                     {
                         if (this.curSendTask != null)
-                            this.FinishSendTask(-1,
+                            this.FinishSendTaskUnsafe(-1,
                                 new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
                         else
                             this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
@@ -651,7 +674,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                         
                         /* Check if the task is done now. */
                         if (this.curSendTask.Finished)
-                            this.FinishSendTask(this.curSendTask.sent);
+                            this.FinishSendTaskUnsafe(this.curSendTask.sent);
                         else
                             cont = false;
                     }
@@ -678,14 +701,14 @@ public class HostSocketManagerImpl : IHostSocketManager
                 if (!this.curSendTask.Finished)
                 {
                     /* Try writing more into the send buffer. */
-                    int sent = this.CopyBufferToSendBuffer(this.curSendTask.buffer);
+                    int sent = this.CopyBufferToSendBufferUnsafe(this.curSendTask.buffer);
                     Debug.Assert(sent == this.curSendTask.buffer.Count);
                     this.curSendTask.Advance(sent);
                 }
                 Debug.Assert(this.curSendTask.Finished);
                     
                 /* Finish the task. */
-                this.FinishSendTask(this.curSendTask.sent);
+                this.FinishSendTaskUnsafe(this.curSendTask.sent);
             }
         }
 
@@ -711,7 +734,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                     }
                     
                     /* Mark the task as finished. */
-                    this.FinishRecvTask(this.curRecvTask.received);
+                    this.FinishRecvTaskUnsafe(this.curRecvTask.received);
                 }
                 
                 /* Try to receive data into the recv buffer. */
@@ -759,13 +782,13 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Flush all current recv tasks. */
             while (this.curRecvTask != null)
-                this.FinishRecvTask(0, null);
+                this.FinishRecvTaskUnsafe(0, null);
             
             /* Signal all read select sets. */
             this.FinishReadSelectSets();
         }
         
-        private void FinishSendTask(int res, HtcsException? e = null)
+        private void FinishSendTaskUnsafe(int res, HtcsException? e = null)
         {
             Debug.Assert(this.curSendTask != null);
             
@@ -793,7 +816,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
         }
 
-        private void FinishRecvTask(int res, HtcsException? e = null)
+        private void FinishRecvTaskUnsafe(int res, HtcsException? e = null)
         {
             Debug.Assert(this.curRecvTask != null);
             
@@ -824,7 +847,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         private void SetSendExceptionUnsafe(ErrorCode ec)
         {
             if (this.curSendTask != null)
-                this.FinishSendTask(-1, new HtcsException(ec));
+                this.FinishSendTaskUnsafe(-1, new HtcsException(ec));
             else
                 this.sendError = ec;
         }
@@ -832,7 +855,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         private void SetRecvExceptionUnsafe(ErrorCode ec)
         {
             if (this.curRecvTask != null)
-                this.FinishRecvTask(-1, new HtcsException(ec));
+                this.FinishRecvTaskUnsafe(-1, new HtcsException(ec));
             else
                 this.recvError = ec;
         }
@@ -1065,13 +1088,21 @@ public class HostSocketManagerImpl : IHostSocketManager
         return sock.GetEndpoint();
     }
 
-    private void UnregisterPortImpl(HostPortSocket sock)
+    private void UnregisterPort(HostPortSocket sock)
     {
+        /* Grab its endpoint info. */
+        var ep = sock.GetLocalEndPoint();
+        Debug.Assert(ep != null);
+
+        /* Unregister the socket. */
         this.manager.UnregisterSocket(sock);
-        this.peerList.Remove(sock.GetAddress().GetPortName());
+
+        /* Unregister its name. */
+        Debug.Assert(this.peerList.ContainsKey(ep.PeerName));
+        this.peerList[ep.PeerName].ports.Remove(ep.PortName);
     }
 
-    private void UnregisterSessionImpl(HostSessionSocket sock)
+    private void UnregisterSession(HostSessionSocket sock)
     {
         /* Unregister the socket. */
         this.manager.UnregisterSocket(sock);
@@ -1082,7 +1113,7 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private void FinishSelectSet(SelectSet set) => this.finishedSets.Add(set);
     
-    private HostSessionSocket RegisterSessionImpl(Socket rawSock, string hostName)
+    private HostSessionSocket RegisterSession(Socket rawSock, string hostName)
     {
         /* Check endpoints. */
         if (rawSock.LocalEndPoint == null)
