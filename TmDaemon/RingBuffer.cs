@@ -49,23 +49,35 @@ public class RingBuffer
         return startWritten + endWritten;
     }
 
-    public int Read(Reader reader)
+    public int Read(Reader reader, bool peek = false)
     {
         int endSize = Math.Min(this.Size - this.readOffset, this.Used);
 
         int endRead = reader(new ArraySegment<byte>(buffer, this.readOffset, endSize));
-        this.readOffset += endRead;
-        this.used       -= endRead;
-        if (this.readOffset >= this.Size)
+        int startSize;
+        if (!peek)
+        {
+            this.readOffset += endRead;
+            startSize = Interlocked.Add(ref this.used, -endRead);
+        }
+        else
+        {
+            startSize = this.used - endRead;
+        }
+
+        if (this.readOffset >= this.Size && !peek)
             this.readOffset = 0;
         
         if (endRead < endSize || this.IsEmpty)
             return endRead;
         
-        int startRead = reader(new ArraySegment<byte>(buffer, 0, this.Used));
-        this.readOffset += startRead;
-        this.used       -= startRead;
-        
+        int startRead = reader(new ArraySegment<byte>(buffer, 0, startSize));
+        if (!peek)
+        {
+            this.readOffset += startRead;
+            Interlocked.Add(ref this.used, -startRead);
+        }
+
         return startRead + endRead;
     }
 
@@ -90,23 +102,35 @@ public class RingBuffer
         return startWritten + endWritten;
     }
 
-    public async Task<int> ReadAsync(AsyncReader reader)
+    public async Task<int> ReadAsync(AsyncReader reader, bool peek = false)
     {
         int endSize = Math.Min(this.Size - this.readOffset, this.Used);
 
         int endRead = await reader(new ArraySegment<byte>(buffer, this.readOffset, endSize));
-        Interlocked.Add(ref this.used, -endRead);
-        this.readOffset += endRead;
-        if (this.readOffset >= this.Size)
+        int startSize;
+        if (!peek)
+        {
+            this.readOffset += endRead;
+            startSize = Interlocked.Add(ref this.used, -endRead);
+        }
+        else
+        {
+            startSize = this.used - endRead;
+        }
+
+        if (this.readOffset >= this.Size && !peek)
             this.readOffset = 0;
         
         if (endRead < endSize || this.IsEmpty)
             return endRead;
         
-        int startRead = await reader(new ArraySegment<byte>(buffer, 0, this.Used));
-        Interlocked.Add(ref this.used, -startRead);
-        this.readOffset += startRead;
-        
+        int startRead = await reader(new ArraySegment<byte>(buffer, 0, startSize));
+        if (!peek)
+        {
+            this.readOffset += startRead;
+            Interlocked.Add(ref this.used, -startRead);
+        }
+
         return startRead + endRead;
     }
     
