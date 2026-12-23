@@ -10,7 +10,7 @@ service TargetManagerService {
   /* Client Context. */
   rpc InitializeUserContext (InitManagerClientContextRequest) returns (InitManagerClientContextReply);
   rpc FinalizeUserContext (FiniManagerClientContextRequest) returns (FiniManagerClientContextReply);
-  
+
   /* Target Info. */
   rpc QueryTargetCount (QueryTargetCountRequest) returns (QueryTargetCountReply);
   rpc QueryTargetInfo (QueryTargetInfoRequest) returns (QueryTargetInfoReply);

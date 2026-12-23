@@ -1,4 +1,5 @@
 using System.Net;
+using TmGui.Htcs;
 
 namespace TmGui.ViewModels;
 
@@ -24,16 +25,16 @@ public partial class HtcsEntryViewModel : ViewModelBase
 
     public string LocalAddress => $"{LocalIp}:{LocalPort}";
 
-    public HtcsEntryViewModel(htcs.PortInfo info)
+    public HtcsEntryViewModel(HtcsEndPoint info)
     {
         Update(info);
     }
     
-    public void Update(htcs.PortInfo info)
+    public void Update(HtcsEndPoint info)
     {
         PeerName  = info.PeerName;
         PortName  = info.PortName;
-        LocalIp   = new IPAddress(info.Ip).ToString();
+        LocalIp   = new IPAddress(info.Ip.ToByteArray()).ToString();
         LocalPort = info.Port.ToString();
     }
 }

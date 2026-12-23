@@ -18,6 +18,11 @@ enum TargetResult {
   
   /* HTCS results. */
   TargetResult_PortNotFound = 1000;
+
+  /* Remote video results. */
+  TargetResult_RemoteVideoAlreadyStarted  = 2000;
+  TargetResult_RemoteVideoNotStarted      = 2001;
+  TargetResult_RemoteVideoPortUnavailable = 2002;
 }
 
 enum TargetStatus {

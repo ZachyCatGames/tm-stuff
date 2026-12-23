@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
 using Grpc.Net.Client;
-using TmGui.htcs;
+using TmGui.Htcs;
 
 namespace TmGui.Services;
 
@@ -104,7 +105,7 @@ public class TargetProxy : ITarget
         return (reply.Result, reply.Count);
     }
 
-    public async Task<(TargetResult, List<htcs.PortInfo>)> QueryHtcsPortInfosAsync(int maxCount)
+    public async Task<(TargetResult, List<HtcsEndPoint>)> QueryHtcsPortInfosAsync(int maxCount)
     {
         var reply = await client.QueryHtcsPortInfosAsync(new QueryHtcsPortInfosRequest
         {
@@ -113,5 +114,21 @@ public class TargetProxy : ITarget
         });
 
         return (reply.Result, reply.Infos.ToList());
+    }
+
+    public async Task<(TargetResult, IPEndPoint?)> StartRemoteVideo()
+    {
+        var reply = await client.StartRemoteVideoAsync(new StartRemoteVideoRequest() { SerialNumber = this.SerialNumber });
+
+        if (reply.Result != TargetResult.Success)
+            return (reply.Result, null);
+        
+        return (reply.Result, new IPEndPoint(IPAddress.Parse(reply.Ip), (int)reply.Port));
+    }
+
+    public async Task<TargetResult> EndRemoteVideo()
+    {
+        var reply = await client.EndRemoteVideoAsync(new EndRemoteVideoRequest() { SerialNumber = this.SerialNumber });
+        return reply.Result;
     }
 }

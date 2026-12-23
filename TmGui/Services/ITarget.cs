@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
-using TmGui.htcs;
+using TmGui.Htcs;
 
 namespace TmGui.Services;
 
@@ -25,5 +26,8 @@ public interface ITarget
     public Task<(TargetResult, IUserContext?)> InitializeUserContextAsync(UInt64 flags);
 
     public Task<(TargetResult, int)> QueryPortCountAsync();
-    public Task<(TargetResult, List<htcs.PortInfo>)> QueryHtcsPortInfosAsync(int maxCount);
+    public Task<(TargetResult, List<HtcsEndPoint>)> QueryHtcsPortInfosAsync(int maxCount);
+
+    public Task<(TargetResult, IPEndPoint?)> StartRemoteVideo();
+    public Task<TargetResult> EndRemoteVideo();
 }

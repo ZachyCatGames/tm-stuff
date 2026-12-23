@@ -7,7 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
-using TmGui.htcs;
+using TmGui.Htcs;
 using TmGui.Services;
 using TmLibrary;
 
@@ -69,10 +69,14 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     private Task?                   htcsLoopTask;
     private CancellationTokenSource htcsLoopCts = new();
 
+    private bool remoteVideoActive = false;
+    private IPEndPoint? remoteVideoAddress = null;
+
     public TargetInfoViewModel(ITargetManager manager)
     {
         this.Status  = TargetStatus.Invalid;
         this.manager = manager;
+
     }
 
     public void Dispose()
@@ -230,6 +234,31 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         Debug.WriteLine("[target] LaunchApplication end");
     }
 
+    [RelayCommand]
+    private async Task ToggleRemoteVideo()
+    {
+        TargetProxy? targ = ConnectionList.Get().GetTarget(this.SerialNumber);
+        if (targ == null)
+            return;
+
+        Debug.WriteLine("toggle remote video");
+        if (!this.remoteVideoActive)
+        {
+            var (res, ip) = await targ.StartRemoteVideo();
+            if (res == TargetResult.Success)
+            {
+                this.remoteVideoActive = true;
+                this.remoteVideoAddress = ip;
+            }
+        }
+        else
+        {
+            await targ.EndRemoteVideo();
+            this.remoteVideoActive = false;
+            this.remoteVideoAddress = null;
+        }
+    }
+
     private async Task OnConnectedAsync(TargetInfo info)
     {
         Debug.WriteLine("[target] OnConnectedAsync start");
@@ -316,7 +345,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void OnPortAdded(PortInfo info)
+    private void OnPortAdded(HtcsEndPoint info)
     {
         /* Drop it if we already have a port w/ this name. */
         if (this.htcsEntriesDict.ContainsKey(info.PortName))
@@ -331,12 +360,12 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         if (info.PortName == CommandShellBuilderImpl.CsName)
         {
             Debug.WriteLine("[target] cs connecting");
-            this.shell = new ScsShell(new IPEndPoint((long)info.Ip, (int)info.Port));
+            this.shell = new ScsShell(new IPEndPoint(new IPAddress(info.Ip.ToByteArray()), (int)info.Port));
             Debug.WriteLine("[target] cs connected");
         }
     }
 
-    private void OnPortRemoved(PortInfo info)
+    private void OnPortRemoved(HtcsEndPoint info)
     {
         /* Drop if we don't have this port registered. */
         if (!this.htcsEntriesDict.TryGetValue(info.PortName, out var entry))
