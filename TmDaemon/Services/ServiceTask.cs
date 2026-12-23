@@ -82,8 +82,9 @@ public abstract class ServiceTask
     public void SignalIncomingPacket(Packet pkt) => this.packets.Add(pkt);
 
     protected bool HasPendingRecvPacket() => this.packets.Count != 0;
+    protected async Task<PacketRef> WaitForPacketByRef() => new PacketRef(await this.packets.TakeAsync());
     protected async Task<Packet> WaitForPacket() => await this.packets.TakeAsync();
-    
+
     private async Task StartImplAsync()
     {
         /* Start the task. */
@@ -92,8 +93,7 @@ public abstract class ServiceTask
         /* Clear any pending packets. */
         while (this.HasPendingRecvPacket())
         {
-            Packet pkt = await this.WaitForPacket();
-            pkt.Release();
+            using var pkt = await this.WaitForPacketByRef();
         }
     }
 }
