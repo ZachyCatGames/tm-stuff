@@ -24,7 +24,7 @@ public class DescriptorAllocator
         do
         {
             UInt64 w = buffer[word] >> bit;
-            while (bit > 8)
+            do
             {
                 if ((w & 1) == 0)
                 {
@@ -35,7 +35,7 @@ public class DescriptorAllocator
                 }
 
                 w >>= 1;
-            }
+            } while (bit++ < 8);
 
             bit = 0;
             word++;
