@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Test.Htcs;
 using Test.Packets;
+using TmLibrary;
 
 namespace Test.Services.htcs;
 
@@ -71,20 +72,21 @@ public class HtcsSendTask : ServiceTask
         var buf = pkt.GetDataBuffer(hdrSize, req.Size);
 
         /* Send the packet to the host socket. */
-        ErrorCode result = 0;
-        Int32 retval = 0;
+        ErrorCode result = ErrorCode.HTCS_EUNKNOWN;
+        Int32 retval = -1;
         try
         {
             retval = await this.htcsManager.SendAsync(req.FileDescriptor, buf, req.Flags, GetCancelToken());
+            result = ErrorCode.HTCS_ENONE;
         }
         catch (HtcsException excpt)
         {
             result = excpt.error;
-            retval = -1;
         }
-        catch (Exception excpt)
+        catch (Exception e)
         {
-            Console.WriteLine(excpt);
+            Console.WriteLine("[htcs] Unknown exception in Send:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
 
         /* End if this is the final packet or we hit an error. */

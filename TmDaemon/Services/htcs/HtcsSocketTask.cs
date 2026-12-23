@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Test.Htcs;
 
 namespace Test.Services.htcs;
@@ -23,15 +24,20 @@ public class HtcsSocketTask : HtcsTaskBase
 #endif
 
         /* Create a new socket. */
-        ErrorCode result = 0;
+        ErrorCode result = ErrorCode.HTCS_EUNKNOWN;
         Int32 newFd = -1;
         try
         {
             newFd = this.htcsManager.CreateSocket();
+            result = ErrorCode.HTCS_ENONE;
         }
         catch (HtcsException excpt)
         {
             result = excpt.error;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[htcs] Unknown exception in Socket:\n{0}", e);
         }
 #if HTCS_TASK_DEBUG
         Console.WriteLine("[htcs] CreateSocket fd={0}", newFd);

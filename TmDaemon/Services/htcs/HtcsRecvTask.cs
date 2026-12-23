@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using LibUsbDotNet;
 using Test.Htcs;
 using Test.Packets;
+using TmLibrary;
 
 namespace Test.Services.htcs;
 
@@ -71,17 +72,21 @@ public class HtcsRecvTask : ServiceTask
             var buf = reply.GetDataBuffer(0xD, (int)curSize);
 
             /* Receive a packet from the host socket. */
-            ErrorCode result = 0;
-            Int32 retval = 0;
+            ErrorCode result = ErrorCode.HTCS_EUNKNOWN;
+            Int32 retval = -1;
             try
             {
                 retval = await this.htcsManager.RecvAsync(fd, buf, flags, GetCancelToken());
+                result = ErrorCode.HTCS_ENONE;
             }
             catch (HtcsException excpt)
             {
-                Console.WriteLine(excpt.error);
                 result = excpt.error;
-                retval = -1;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("[htcs] Unknown exception in Recv:\n{0}", e);
+                DebugUtil.DebugBreak();
             }
 
             Int32 readSize, errorRetCode;
@@ -89,7 +94,6 @@ public class HtcsRecvTask : ServiceTask
             {
                 readSize = 0;
                 errorRetCode = -1;
-                //result = 1;
             }
             else
             {

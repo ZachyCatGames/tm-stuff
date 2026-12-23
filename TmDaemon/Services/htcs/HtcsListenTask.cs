@@ -1,4 +1,5 @@
 using Test.Htcs;
+using TmLibrary;
 
 namespace Test.Services.htcs;
 
@@ -35,16 +36,22 @@ public class HtcsListenTask : HtcsTaskBase
 #endif
 
         /* Bind the socket. */
-        ErrorCode result = 0;
-        Int32 retval = 0;
+        ErrorCode result = ErrorCode.HTCS_EUNKNOWN;
+        Int32 retval = -1;
         try
         {
             this.htcsManager.Listen(fd, backlogCount);
+            retval = 0;
+            result = ErrorCode.HTCS_ENONE;
         }
         catch (HtcsException excpt)
         {
             result = excpt.error;
-            retval = -1;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[htcs] Unknown exception in Listen:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
 
         /* Send our reply. */

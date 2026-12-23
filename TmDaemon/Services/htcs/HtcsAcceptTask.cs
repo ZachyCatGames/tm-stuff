@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Test.Htcs;
+using TmLibrary;
 
 namespace Test.Services.htcs;
 
@@ -48,8 +49,8 @@ public class HtcsAcceptTask : HtcsTaskBase
 #endif
 
         /* Accept the socket. */
-        ErrorCode result = 0;
-        Int32 retval = 0;
+        ErrorCode result = ErrorCode.HTCS_EUNKNOWN;
+        Int32 retval = -1;
         SockAddrHtcs? addr = null;
         try
         {
@@ -60,7 +61,11 @@ public class HtcsAcceptTask : HtcsTaskBase
         catch (HtcsException excpt)
         {
             result = excpt.error;
-            retval = -1;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[htcs] Unknown exception in Accept:\n{0}", e);
+            DebugUtil.DebugBreak();
         }
 
 #if HTCS_TASK_DEBUG

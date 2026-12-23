@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Test.Htcs;
+using TmLibrary;
 
 namespace Test.Services.htcs;
 
@@ -69,6 +70,13 @@ public class HtcsSelectTask : ServiceTask
         catch (HtcsException e)
         {
             await this.SendError(e.error);
+            return;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[htcs] Unknown exception in Select:\n{0}", e);
+            DebugUtil.DebugBreak();
+            await this.SendError(ErrorCode.HTCS_EUNKNOWN);
             return;
         }
         
