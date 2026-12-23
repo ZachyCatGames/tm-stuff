@@ -12,4 +12,10 @@ public interface ISocket : IDisposable
 
     public void OnReadReady();
     public void OnWriteRead();
+
+    /*
+     * Dispose should call UnregisterSocket on the manager to queue the socket for deletion.
+     * When the socket is actually being deleted, this will be called.
+     */
+    public void DisposeImpl();
 }

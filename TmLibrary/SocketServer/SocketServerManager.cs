@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 
 namespace TmLibrary.SocketServer;
 
@@ -16,6 +17,9 @@ public class SocketServerManager : IDisposable
 
     private readonly Lock callbacksLock = new();
     private readonly List<OnSocketsProcessed> socketCallbacks = new();
+
+    private readonly Lock destroyListLock = new();
+    private readonly List<ISocket> destroyList = new();
     
     public delegate void OnSocketsProcessed();
     
@@ -66,11 +70,8 @@ public class SocketServerManager : IDisposable
     
     public void UnregisterSocket(ISocket sock)
     {
-        using var l = this.socketsLock.EnterScope();
-        
-        /* Unregister the socket. */
-        sockets.Remove(sock);
-        socketMap.Remove(sock.Socket);
+        lock (destroyListLock)
+            this.destroyList.Add(sock);
     }
     
     public void InterruptWorker()
@@ -160,6 +161,22 @@ public class SocketServerManager : IDisposable
             /* Invoke callbacks. */
             using (var l = callbacksLock.EnterScope())
                 this.socketCallbacks.ForEach(x => x());
+            
+            /* Perform any pending destructions. */
+            lock (this.destroyListLock)
+            {
+                lock (this.socketsLock)
+                {
+                    foreach (var sock in this.destroyList)
+                    {
+                        this.sockets.Remove(sock);
+                        this.socketMap.Remove(sock.Socket);
+                        sock.DisposeImpl();
+                    }
+                }
+                this.destroyList.Clear();
+            }
+            
         }
     }
 }
