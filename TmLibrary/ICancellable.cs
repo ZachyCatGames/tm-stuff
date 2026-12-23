@@ -1,6 +1,6 @@
 namespace TmLibrary;
 
-public class ICancellable
+public interface ICancellable
 {
-    
+    void Cancel();
 }
