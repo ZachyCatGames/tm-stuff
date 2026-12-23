@@ -16,8 +16,8 @@ public class TargetSocketManager : IDisposable
     
         public void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-        public Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
-        public Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     }
 
     private class SocketInfo
@@ -258,13 +258,13 @@ public class TargetSocketManager : IDisposable
         this.RebindFd(fd, sess);
     }
 
-    public async ValueTask<int> RecvAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
+    public async ValueTask<int> RecvAsync(int fd, ArraySegment<byte> buffer, MessageFlag flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
         return await sock.socket.RecvAsync(buffer, flags, ct);
     }
 
-    public async ValueTask<int> SendAsync(int fd, ArraySegment<byte> buffer, int flags, CancellationToken ct)
+    public async ValueTask<int> SendAsync(int fd, ArraySegment<byte> buffer, MessageFlag flags, CancellationToken ct)
     {
         var sock = this.GetSocketOrThrow(fd);
         return await sock.socket.SendAsync(buffer, flags, ct);

@@ -14,6 +14,6 @@ public interface IHostSocket : IDisposable
     
     public void Listen(int backlog);
 
-    public Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
-    public Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
+    public Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
+    public Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
 }

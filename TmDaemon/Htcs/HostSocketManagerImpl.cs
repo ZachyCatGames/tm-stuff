@@ -72,10 +72,10 @@ public class HostSocketManagerImpl : IHostSocketManager
     
         public abstract void Listen(int backlog);
 
-        public abstract Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
-        public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token);
+        public abstract Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
+        public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
 
-        public SockAddrHtcs GetAddress() => new SockAddrHtcs(HtcsAddressFamily.Htcs, this.localEndPoint.PeerName, this.localEndPoint.PortName);
+        public SockAddrHtcs GetAddress() => new SockAddrHtcs(AddressFamily.HTCS_AF_HTCS, this.localEndPoint.PeerName, this.localEndPoint.PortName);
         
         /* ISocket stuff. */
         public void OnReadReady()
@@ -228,7 +228,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                 }
                 catch (ObjectDisposedException)
                 {
-                    throw new HtcsException(ErrorCode.HTCS_EBADF);
+                    throw new HtcsException(ErrorCode.HTCS_EINTR);
                 }
                 catch (OperationCanceledException)
                 {
@@ -256,8 +256,8 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.Socket.Listen(backlog);
         }
         
-        public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
-        public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public override Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
         public override void OnReadReadyImpl()
         {
@@ -279,13 +279,13 @@ public class HostSocketManagerImpl : IHostSocketManager
         private class SendTask
         {
             public ArraySegment<byte> buffer;
-            public int flags;
+            public MessageFlag flags;
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
             public int sent;
             public bool isCancelled = false;
 
-            public SendTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int sent)
+            public SendTask(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken ct, int sent)
             {
                 this.buffer = buffer;
                 this.flags = flags;
@@ -307,18 +307,29 @@ public class HostSocketManagerImpl : IHostSocketManager
         private class RecvTask
         {
             public ArraySegment<byte> buffer;
-            public int flags;
+            public MessageFlag flags;
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
             public int received;
             public bool isCancelled = false;
 
-            public RecvTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int received)
+            public SocketFlags RecvFlags;
+
+            public bool IsPeekEnabled => (flags & MessageFlag.MSG_PEEK) != 0;
+
+            public bool IsDone => this.IsPeekEnabled || this.buffer.Count == 0;
+
+            public RecvTask(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken ct, int received)
             {
                 this.buffer = buffer;
                 this.flags = flags;
                 this.ct = ct;
                 this.received = received;
+
+                this.RecvFlags = SocketFlags.None;
+                if (this.IsPeekEnabled)
+                    this.RecvFlags |= SocketFlags.Peek;
+                
             }
             
             public void Advance(int size)
@@ -421,7 +432,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     
         public override void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_EINVAL);
 
-        public override async Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        public override async Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token)
         {
             try
             {
@@ -433,7 +444,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
         }
 
-        private Task<int> SendAsyncImpl(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        private Task<int> SendAsyncImpl(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token)
         {
             using var l = sendLock.EnterScope();
             
@@ -484,7 +495,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             return task.task.Task;
         }
 
-        public override async Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        public override async Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token)
         {
             try
             {
@@ -496,9 +507,12 @@ public class HostSocketManagerImpl : IHostSocketManager
             }
         }
 
-        private Task<int> RecvAsyncImpl(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        private Task<int> RecvAsyncImpl(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token)
         {
             using var l = recvLock.EnterScope();
+
+            /* Check if peek is enabled. */
+            bool peek = (flags & MessageFlag.MSG_PEEK) != 0;
             
             /* Return a closed error if this socket is closed. */
             if (this.closed)
@@ -530,14 +544,14 @@ public class HostSocketManagerImpl : IHostSocketManager
                     data.CopyTo(buffer[..count]);
                     buffer = buffer[count..];
                     return count;
-                });
+                }, peek);
 
                 /* Interrupt the worker thread if the recv buffer was full, but now has free space. */
                 if (wasFull)
                     this.parent.manager.InterruptWorker();
             
                 /* Create + copmlete a task. */
-                if (buffer.Count == 0)
+                if (buffer.Count == 0 || peek)
                     return this.CreateFinishedTask(initialReceived);
             }
             
@@ -672,9 +686,9 @@ public class HostSocketManagerImpl : IHostSocketManager
                     {
                         if (this.curSendTask != null)
                             this.FinishSendTaskUnsafe(-1,
-                                new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                                new HtcsException(Conversions.SocketErrorToError(e.SocketErrorCode)));
                         else
-                            this.sendError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
+                            this.sendError = Conversions.SocketErrorToError(e.SocketErrorCode);
 
                         return;
                     }
@@ -715,7 +729,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                     /* Ignore would-block errors. */
                     if (e.SocketErrorCode != SocketError.WouldBlock)
                     {
-                        this.SetSendExceptionUnsafe(ErrorConversion.SocketErrorToError(e.SocketErrorCode));
+                        this.SetSendExceptionUnsafe(Conversions.SocketErrorToError(e.SocketErrorCode));
                         return;
                     }
                 }
@@ -757,13 +771,17 @@ public class HostSocketManagerImpl : IHostSocketManager
                     int res = 0;
                     if (this.curRecvTask.buffer.Count > 0)
                     {
-                        res = this.Socket.Receive(this.curRecvTask.buffer);
+                        res = this.Socket.Receive(this.curRecvTask.buffer, this.curRecvTask.RecvFlags);
                         if (res < 1)
                             throw new RecvShutdownException();
 
                         this.curRecvTask.Advance(res);
                     }
                     
+                    /* Break if the task isn't done. */
+                    if (!this.curRecvTask.IsDone)
+                        break;
+
                     /* Mark the task as finished. */
                     this.FinishRecvTaskUnsafe(this.curRecvTask.received);
                 }
@@ -774,7 +792,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                     int ret = this.Socket.Receive(data);
                     
                     /* If nothing was received, receiving has been shut off. */
-                    if (ret == 0)
+                    if (ret < 1)
                         throw new RecvShutdownException();
                         
                     return ret;
@@ -786,7 +804,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                 if (e.SocketErrorCode == SocketError.WouldBlock)
                     return;
                 
-                this.SetRecvExceptionUnsafe(ErrorConversion.SocketErrorToError(e.SocketErrorCode));
+                this.SetRecvExceptionUnsafe(Conversions.SocketErrorToError(e.SocketErrorCode));
             }
             catch (RecvShutdownException)
             {
@@ -962,7 +980,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         }
         
         /* Create a new socket. */
-        var rawSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var rawSock = new Socket(System.Net.Sockets.AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         
         /* Bind it to any port. */
         rawSock.Bind(new IPEndPoint(IPAddress.Loopback, 0));

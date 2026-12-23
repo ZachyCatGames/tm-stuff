@@ -74,7 +74,7 @@ public class HtcsRecvTask : ServiceTask
             Int32 retval = -1;
             try
             {
-                retval = await this.htcsManager.RecvAsync(fd, buf, flags, GetCancelToken());
+                retval = await this.htcsManager.RecvAsync(fd, buf, Conversions.ConvertFromWinsockMsgFlags(flags), GetCancelToken());
                 result = ErrorCode.HTCS_ENONE;
             }
             catch (HtcsException excpt)

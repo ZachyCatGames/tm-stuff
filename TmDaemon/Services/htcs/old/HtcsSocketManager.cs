@@ -45,7 +45,7 @@ public class HtcsSocketManager : IDisposable
 
         public SockAddrHtcs GetAddress()
         {
-            return new SockAddrHtcs(HtcsAddressFamily.Htcs, peerName, portName);
+            return new SockAddrHtcs(Htcs.AddressFamily.HTCS_AF_HTCS, peerName, portName);
         }
     }
 
@@ -62,7 +62,7 @@ public class HtcsSocketManager : IDisposable
             this.isListening = false;
 
             /* Create the host socket. */
-            this.hostSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            this.hostSocket = new Socket(System.Net.Sockets.AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 
             /* Bind to localhost. */
             this.hostSocket.Bind(new IPEndPoint(0x0100007F, 0));
@@ -407,7 +407,7 @@ public class HtcsSocketManager : IDisposable
             throw new HtcsException(ErrorCode.HTCS_EISCONN);
 
         /* Try to connect to the port. */
-        Socket hostSock = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Socket hostSock = new(System.Net.Sockets.AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         await this.hostPortMgr.ConnectAsync(hostSock, addr, ct);
 
         /* Create a new session socket. */
