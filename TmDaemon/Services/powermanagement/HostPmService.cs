@@ -1,3 +1,4 @@
+using Microsoft.VisualBasic;
 using Test.Packets;
 
 namespace Test.Services.powermanagement;
@@ -13,11 +14,21 @@ public class HostPmService : ServiceBase
         {
             var parent = (HostPmService)this.parent;
 
-            Packet msg = await this.WaitForPacket();
-            msg.Read(out int state);
-            msg.Release();
+            Int32 state;
+            using (var pktRef = await this.WaitForPacketByRef())
+            {
+                try
+                {
+                    pktRef.Packet.Read(out state);
+                }
+                catch (IndexOutOfRangeException)
+                {
+                    /* Ignore invalid packets. */
+                    state = -1;
+                }
+            }
 
-            if (parent.SupportsStateChange)
+            if (parent.SupportsStateChange && state != -1)
             {
                 /* Forward the state change. */
                 parent.prevState = parent.curState;
@@ -41,8 +52,7 @@ public class HostPmService : ServiceBase
         {
             var parent = (HostPmService)this.parent;
 
-            Packet msg = await this.WaitForPacket();
-            msg.Release();
+            (await this.WaitForPacketByRef()).Dispose();
 
             if (!parent.SupportsStateChange)
             {
