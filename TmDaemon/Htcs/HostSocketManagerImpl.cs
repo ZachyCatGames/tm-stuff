@@ -159,6 +159,24 @@ public class HostSocketManagerImpl : IHostSocketManager
     
     private class HostPortSocket : HostSocketImplBase
     {
+        private ref struct AcceptSession : IDisposable
+        {
+            private ref int acceptCounter;
+
+            public int EntryValue { get; init; }
+
+            public AcceptSession(ref int a)
+            {
+                this.acceptCounter = ref a;
+                this.EntryValue = Interlocked.Increment(ref this.acceptCounter);
+            }
+
+            public void Dispose()
+            {
+                Interlocked.Decrement(ref this.acceptCounter);
+            }
+        }
+
         private int currentlyAccepting = 0;
         private int backlog = -1;
         private bool closed = false;
@@ -192,46 +210,40 @@ public class HostSocketManagerImpl : IHostSocketManager
             if (this.backlog < 0)
                 throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-            /* Increment the number of current accept tasks, make sure we're below the backlog size. */
-            if (Interlocked.Increment(ref this.currentlyAccepting) > backlog && backlog > 0)
+            using (var sess = new AcceptSession(ref this.currentlyAccepting))
             {
-                /* Decrease back. */
-                Interlocked.Decrement(ref this.currentlyAccepting);
+                /* If we're past the backlog count, bail. */
+                if (sess.EntryValue > backlog && backlog > 0)
+                    throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
 
-                /* Return CONNREFUSED. */
-                throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
-            }
-            
-            /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
-            Socket rawSock;
-            try
-            {
-                rawSock = await this.Socket.AcceptAsync(token);
-            }
-            catch (SocketException e)
-            {
-                throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
-            }
-            catch (ObjectDisposedException)
-            {
-                throw new HtcsException(ErrorCode.HTCS_EBADF);
-            }
-            catch (OperationCanceledException)
-            {
-                throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
-            }
-            catch (Exception)
-            {
-                throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
-            }
-            
-            /* Register the new session. */
-            var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
-            
-            /* Decrement the number of current accept tasks. */
-            Interlocked.Decrement(ref this.currentlyAccepting);
+                /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
+                Socket rawSock;
+                try
+                {
+                    rawSock = await this.Socket.AcceptAsync(token);
+                }
+                catch (SocketException e)
+                {
+                    throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
+                }
+                catch (ObjectDisposedException)
+                {
+                    throw new HtcsException(ErrorCode.HTCS_EBADF);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
+                }
+                catch (Exception)
+                {
+                    throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
+                }
 
-            return (sock, sock.GetAddress());
+                /* Register the new session. */
+                var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+            
+                return (sock, sock.GetAddress());
+            }
         }
 
         public override void Listen(int backlog)
