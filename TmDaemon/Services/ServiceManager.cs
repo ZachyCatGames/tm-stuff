@@ -24,6 +24,8 @@ public class ServiceManager : IDisposable
     private readonly Thread             workThread;
     private readonly Channel<WorkerCmd> cmdQueue = Channel.CreateUnbounded<WorkerCmd>();
 
+    private SemaphoreSlim cancelAllDoneSem = new(0);
+
     public bool InitiateLock { get; set; }
 
     private readonly SemaphoreSlim sendLockLock = new(1); // society
@@ -131,7 +133,12 @@ public class ServiceManager : IDisposable
         task.StartImpl();
     }
 
-    public void CancelAllTasks() => this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.CancelAllTasks));
+    public void CancelAllTasks()
+    {
+        this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.CancelAllTasks));
+        this.cancelAllDoneSem.Wait();
+        this.cancelAllDoneSem = new SemaphoreSlim(0);
+    }
     
     /* Packet allocators. */
     public Packet AllocRecvPacket()
@@ -243,6 +250,8 @@ public class ServiceManager : IDisposable
                 /* ... */
             }
         });
+
+        this.cancelAllDoneSem.Release();
     }
 
     // called by PacketManager recv thread
