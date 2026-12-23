@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Google.Protobuf;
+using Microsoft.AspNetCore.HttpOverrides;
 using Test.Services.htcs;
 using TmLibrary;
 using TmLibrary.SocketServer;
@@ -177,15 +178,15 @@ public class HostSocketManagerImpl : IHostSocketManager
             {
                 throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
             }
-            catch (ObjectDisposedException e)
+            catch (ObjectDisposedException)
             {
                 throw new HtcsException(ErrorCode.HTCS_EBADF);
             }
-            catch (OperationCanceledException e)
+            catch (OperationCanceledException)
             {
-                throw new HtcsException(ErrorCode.HTCS_ECONNRESET);
+                throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
             }
@@ -366,7 +367,19 @@ public class HostSocketManagerImpl : IHostSocketManager
     
         public override void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_EINVAL);
 
-        public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        public override async Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        {
+            try
+            {
+                return await this.SendAsyncImpl(buffer, flags, token);
+            }
+            catch (TaskCanceledException)
+            {
+                throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
+            }
+        }
+
+        private Task<int> SendAsyncImpl(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = sendLock.EnterScope();
             
@@ -417,7 +430,19 @@ public class HostSocketManagerImpl : IHostSocketManager
             return task.task.Task;
         }
 
-        public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        public override async Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
+        {
+            try
+            {
+                return await this.RecvAsyncImpl(buffer, flags, token);
+            }
+            catch (TaskCanceledException)
+            {
+                throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
+            }
+        }
+
+        private Task<int> RecvAsyncImpl(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = recvLock.EnterScope();
             
@@ -452,17 +477,14 @@ public class HostSocketManagerImpl : IHostSocketManager
                     buffer = buffer[count..];
                     return count;
                 });
-            
+
                 /* Interrupt the worker thread if the recv buffer was full, but now has free space. */
                 if (wasFull)
                     this.parent.manager.InterruptWorker();
             
                 /* Create + copmlete a task. */
-                if (initialReceived == buffer.Count)
+                if (buffer.Count == 0)
                     return this.CreateFinishedTask(initialReceived);
-
-                /* Advance the buffer. */
-                buffer = buffer[initialReceived..];
             }
             
             /* Register a recv task if we have other jobs or the recv buffer is empty. */
@@ -682,7 +704,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                     if (this.curRecvTask.buffer.Count > 0)
                     {
                         res = this.Socket.Receive(this.curRecvTask.buffer);
-                        if (res > 1)
+                        if (res < 1)
                             throw new RecvShutdownException();
 
                         this.curRecvTask.Advance(res);
@@ -712,12 +734,12 @@ public class HostSocketManagerImpl : IHostSocketManager
                 
                 this.SetRecvExceptionUnsafe(ErrorConversion.SocketErrorToError(e.SocketErrorCode));
             }
-            catch (RecvShutdownException e)
+            catch (RecvShutdownException)
             {
                 /* Shutdown the recv end. */
                 this.ShutdownRecvUnsafe();
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 this.SetRecvExceptionUnsafe(ErrorCode.HTCS_EUNKNOWN);
             }

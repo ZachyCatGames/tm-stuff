@@ -103,6 +103,8 @@ public class TargetSocketManager : IDisposable
 
     private SocketInfo GetSocketOrThrowUnsafe(int fd)
     {
+        if (fd > this.fileDescriptorManager.MaxObjectCount || fd < 0)
+            throw new HtcsException(ErrorCode.HTCS_EBADF);
         var sock = this.fileDescriptorManager[fd];
         if (sock != null)
             return sock;
