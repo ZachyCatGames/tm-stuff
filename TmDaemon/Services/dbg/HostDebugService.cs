@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Test.Packets;
+
 namespace Test.Services.dbg;
 
 public class HostDebugService : ServiceBase
@@ -6,16 +9,22 @@ public class HostDebugService : ServiceBase
     
     private readonly HostTaskIdAllocator taskIdAlloc;
 
-    private class DbgTask : ServiceTask
+    private class DbgTask : ServiceTask, IDisposable
     {
         private readonly Packets.Packet packet;
         
-        public Packets.Packet? Reply { get; private set; }
+        public PacketRef? Reply { get; private set; }
         
         public DbgTask(HostDebugService parent, Packets.Packet pkt, uint taskId) : base(parent, TaskType.Debug, taskId, 0)
         {
             Console.WriteLine(taskId);
             this.packet = pkt;
+        }
+
+        public void Dispose()
+        {
+            if (this.Reply != null)
+                this.Reply?.Dispose();
         }
 
         protected override async Task Run()
@@ -24,7 +33,7 @@ public class HostDebugService : ServiceBase
             await this.SendPacketAsync(packet);
             
             /* Wait for a reply. */
-            Reply = await this.WaitForPacket();
+            Reply = await this.WaitForPacketByRef();
         }
     }
 
@@ -77,15 +86,17 @@ public class HostDebugService : ServiceBase
         var pkt = await PreparePacket(DebugTaskType.GetProcessCount, 0);
         
         /* Create and submit a task. */
-        DbgTask task = new(this, pkt, pkt.taskId);
-        this.serviceManager.RegisterNewTask(task);
+        using (var task = new DbgTask(this,pkt, pkt.taskId))
+        {
+            this.serviceManager.RegisterNewTask(task);
         
-        /* Wait for it to finish. */
-        await task.WaitDoneAsync();
+            /* Wait for it to finish. */
+            await task.WaitDoneAsync();
         
-        /* Parse the reply. */
-        var reply = task.Reply;
-        return new ReplyS32(reply).S32;
+            /* Parse the reply. */
+            Debug.Assert(task.Reply != null);
+            return new ReplyS32(task.Reply?.Packet).S32;
+        }
     }
 
     private async Task<Packets.Packet> PreparePacket(DebugTaskType type, UInt64 pid)
