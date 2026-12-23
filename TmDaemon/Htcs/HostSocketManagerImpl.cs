@@ -2,6 +2,8 @@ using System.Diagnostics;
 using Test.htcs;
 using System.Net;
 using System.Net.Sockets;
+using Test.Services.htcs;
+using TmLibrary;
 using TmLibrary.SocketServer;
 
 namespace Test.Htcs;
@@ -54,6 +56,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         /* IHostSocket stuff. */
         public abstract void Dispose();
+        public abstract void DisposeImpl();
         
         public abstract HostSocketType GetPortType();
         
@@ -130,17 +133,28 @@ public class HostSocketManagerImpl : IHostSocketManager
     {
         private int currentlyAccepting = 0;
         
+        private bool closed = false;
+        
         public override bool CanRead  => this.currentlyAccepting == 0 && this.HasReadSets; // TODO?
         public override bool CanWrite => false;
         public override bool CheckError => false;
 
         public HostPortSocket(HostSocketManagerImpl parent, Socket socket, PortInfo portInfo) : base(parent, socket, portInfo) {}
-        
+
         public override void Dispose()
         {
+            /* Do nothing if we're already closed. */
+            if (this.closed)
+                return;
+            
+            /* Mark ourself as closed. */
+            this.closed = true;
+            
+            /* Queue ourself for destruction. */
             this.parent.UnregisterPortImpl(this);
-            this.Socket.Dispose();
         }
+
+        public override void DisposeImpl() => this.Socket.Dispose();
         
         public override HostSocketType GetPortType() => HostSocketType.Port;
 
@@ -150,7 +164,23 @@ public class HostSocketManagerImpl : IHostSocketManager
             Interlocked.Increment(ref this.currentlyAccepting);
             
             /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
-            var rawSock = await this.Socket.AcceptAsync(token);
+            Socket rawSock;
+            try
+            {
+                rawSock = await this.Socket.AcceptAsync(token);
+            }
+            catch (SocketException e)
+            {
+                throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
+            }
+            catch (ObjectDisposedException e)
+            {
+                throw new HtcsException(ErrorCode.HTCS_EBADF);
+            }
+            catch (Exception e)
+            {
+                throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
+            }
             
             /* Register the new session. */
             var sock = this.parent.RegisterSessionImpl(rawSock);
@@ -190,6 +220,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
             public int sent;
+            public bool isCancelled = false;
 
             public SendTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int sent)
             {
@@ -217,6 +248,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             public CancellationToken ct;
             public TaskCompletionSource<int> task = new();
             public int received;
+            public bool isCancelled = false;
 
             public RecvTask(ArraySegment<byte> buffer, int flags, CancellationToken ct, int received)
             {
@@ -237,6 +269,32 @@ public class HostSocketManagerImpl : IHostSocketManager
             public bool Finished => this.buffer.Count == 0;
         }
 
+        private class SendCancellationObserver : ICancellable
+        {
+            private HostSessionSocket sock;
+            private SendTask task;
+            public SendCancellationObserver(HostSessionSocket s, SendTask t)
+            {
+                this.sock = s;
+                this.task = t;
+            }
+
+            public void Cancel() => this.sock.CancelSendTask(task);
+        }
+        
+        private class RecvCancellationObserver : ICancellable
+        {
+            private HostSessionSocket sock;
+            private RecvTask task;
+            public RecvCancellationObserver(HostSessionSocket s, RecvTask t)
+            {
+                this.sock = s;
+                this.task = t;
+            }
+
+            public void Cancel() => this.sock.CancelRecvTask(task);
+        }
+
         private readonly Queue<SendTask> sendQueue = new();
         private readonly Queue<RecvTask> recvQueue = new();
 
@@ -253,6 +311,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         private ErrorCode? recvError = null;
         
         private bool recvShutdown = false;
+        private bool closed = false;
         
         public override bool CanRead  => !this.recvBuffer.IsFull && this.sendError == null && !this.recvShutdown; // target has free space
         public override bool CanWrite => !this.sendBuffer.IsEmpty && this.recvError == null; // data available from target
@@ -262,7 +321,28 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         public override void Dispose()
         {
+            /* Do nothing if we're already closed. */
+            if (this.closed)
+                return;
+            
+            /* Mark ourself as closed. */
+            this.closed = true;
+            
+            /* Queue ourself for destruction. */
             this.parent.UnregisterSessionImpl(this);
+        }
+
+        public override void DisposeImpl()
+        {
+            Debug.Assert(this.closed);
+            
+            /* Finish all tasks w/ EBADF. */
+            while (this.curSendTask != null)
+                this.FinishSendTask(-1, new HtcsException(ErrorCode.HTCS_EBADF));
+            while (this.curRecvTask != null)
+                this.FinishRecvTask(-1, new HtcsException(ErrorCode.HTCS_EBADF));
+            
+            /* Destroy our socket. */
             this.Socket.Dispose();
         }
         
@@ -275,6 +355,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override Task<int> SendAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = sendLock.EnterScope();
+            
+            /* Return a closed error if this socket is closed. */
+            if (this.closed)
+                return this.CreateExceptionTask(ErrorCode.HTCS_EBADF);
             
             /* Check if we hit an error. */
             if (this.sendQueue.Count == 0 && this.sendError != null)
@@ -312,6 +396,9 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.curSendTask = task;
             else 
                 this.sendQueue.Enqueue(task);
+            
+            /* Register a cancellation object. */
+            this.parent.RegisterCancellationObject(task.ct.WaitHandle, new SendCancellationObserver(this, task));
 
             return task.task.Task;
         }
@@ -319,6 +406,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, int flags, CancellationToken token)
         {
             using var l = recvLock.EnterScope();
+            
+            /* Return a closed error if this socket is closed. */
+            if (this.closed)
+                return this.CreateExceptionTask(ErrorCode.HTCS_EBADF);
             
             /* Check if this socket has been shutdown. */
             if (this.recvShutdown)
@@ -367,8 +458,80 @@ public class HostSocketManagerImpl : IHostSocketManager
                 this.curRecvTask = task;
             else
                 this.recvQueue.Enqueue(task);
-
+            
+            /* Register a cancellation object. */
+            this.parent.RegisterCancellationObject(task.ct.WaitHandle, new RecvCancellationObserver(this, task));
+            
             return task.task.Task;
+        }
+        
+        /*
+         * NOTE: it shouldn't ever be possible for a current task to be cancelled due to cancelled tasks being
+         * flushed any time the task queues are updated or a task is cancelled.
+         * */
+        private void CancelSendTask(SendTask task)
+        {
+            /* Mark the task as cancelled. */
+            lock (sendLock)
+            {
+                /* Mark the task as cancelled. */
+                Debug.Assert(this.curSendTask == task || this.sendQueue.Contains(task));
+                task.task.SetCanceled();
+                task.isCancelled = true;
+                
+                /* Flush out upcoming cancelled tasks. */
+                this.FlushCancelledSendTasksUnsafe();
+            }
+        }
+
+        private void CancelRecvTask(RecvTask task)
+        {
+            /* Mark the task as cancelled. */
+            lock (recvLock)
+            {
+                /* Mark the task as cancelled. */
+                Debug.Assert(this.curRecvTask == task || this.recvQueue.Contains(task));
+                task.task.SetCanceled();
+                task.isCancelled = true;
+                
+                /* Flush out upcoming cancelled tasks. */
+                this.FlushCancelledRecvTasksUnsafe();
+            }
+        }
+        
+        /* NOTE: These should be called with the partent's handle list lock held. */
+        private void FlushCancelledSendTasksUnsafe()
+        {
+            /* Cycle through any upcoming cancelled tasks on the queue. */
+            while (this.curSendTask != null && this.curSendTask.isCancelled && this.sendQueue.Count > 0)
+            {
+                this.parent.UnregisterCancellationObjectUnsafe(this.curSendTask.ct.WaitHandle);
+                this.curSendTask = this.sendQueue.Dequeue();
+            }
+
+            /* Remove the current task if it was cancelled. */
+            if (this.curSendTask != null && this.curSendTask.isCancelled)
+            {
+                this.parent.UnregisterCancellationObjectUnsafe(this.curSendTask.ct.WaitHandle);
+                this.curSendTask = null;
+            }
+        }
+        
+        private void FlushCancelledRecvTasksUnsafe()
+        {
+            /* Cycle through any upcoming cancelled tasks on the queue. */
+            while (this.curRecvTask != null && this.curRecvTask.isCancelled && this.recvQueue.Count > 0)
+            {
+                this.parent.UnregisterCancellationObjectUnsafe(this.curRecvTask.ct.WaitHandle);
+                this.curSendTask = this.sendQueue.Dequeue();
+            }
+
+            /* Remove the current task if it was cancelled. */
+            if (this.curRecvTask != null && this.curRecvTask.isCancelled)
+            {
+                this.parent.UnregisterCancellationObjectUnsafe(this.curRecvTask.ct.WaitHandle);
+                this.curRecvTask = null;
+            }
         }
 
         private int CopyBufferToSendBuffer(ArraySegment<byte> buffer)
@@ -428,6 +591,10 @@ public class HostSocketManagerImpl : IHostSocketManager
 
                     sendMore = false;
                 }
+                catch (Exception e)
+                {
+                    this.SetSendExceptionUnsafe(ErrorCode.HTCS_EUNKNOWN);
+                }
             }
             
             /* Try sending data from the active task's buffer. */
@@ -458,10 +625,13 @@ public class HostSocketManagerImpl : IHostSocketManager
                     /* Ignore would-block errors. */
                     if (e.SocketErrorCode != SocketError.WouldBlock)
                     {
-                        this.FinishSendTask(-1,
-                            new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
+                        this.SetSendExceptionUnsafe(ErrorConversion.SocketErrorToError(e.SocketErrorCode));
                         return;
                     }
+                }
+                catch (Exception e)
+                {
+                    this.SetSendExceptionUnsafe(ErrorCode.HTCS_EUNKNOWN);
                 }
             }
             
@@ -526,15 +696,16 @@ public class HostSocketManagerImpl : IHostSocketManager
                 if (e.SocketErrorCode == SocketError.WouldBlock)
                     return;
                 
-                if (this.curRecvTask != null)
-                    this.FinishRecvTask(-1, new HtcsException(ErrorConversion.SocketErrorToError(e.SocketErrorCode)));
-                else
-                    this.recvError = ErrorConversion.SocketErrorToError(e.SocketErrorCode);
+                this.SetRecvExceptionUnsafe(ErrorConversion.SocketErrorToError(e.SocketErrorCode));
             }
             catch (RecvShutdownException e)
             {
                 /* Shutdown the recv end. */
                 this.ShutdownRecvUnsafe();
+            }
+            catch (Exception e)
+            {
+                this.SetRecvExceptionUnsafe(ErrorCode.HTCS_EUNKNOWN);
             }
         }
         
@@ -561,29 +732,73 @@ public class HostSocketManagerImpl : IHostSocketManager
         private void FinishSendTask(int res, HtcsException? e = null)
         {
             Debug.Assert(this.curSendTask != null);
+            
+            /* Set the result or exception. */
             if (e != null)
                 this.curSendTask.task.SetException(e);
             else
                 this.curSendTask.task.SetResult(res);
+
+            var waitHandle = this.curSendTask.ct.WaitHandle;
             
+            /* Switch to the next task, if available. */
             if (this.sendQueue.Count > 0)
                 this.curSendTask = this.sendQueue.Dequeue();
             else
                 this.curSendTask = null;
+            
+            lock (this.parent.waitHandlesLock)
+            {
+                /* Unregister its cancellation object. */
+                this.parent.UnregisterCancellationObject(waitHandle);
+                
+                /* Flush cancelled tasks. */
+                this.FlushCancelledSendTasksUnsafe();
+            }
         }
 
         private void FinishRecvTask(int res, HtcsException? e = null)
         {
             Debug.Assert(this.curRecvTask != null);
+            
+            /* Set the result or exception. */
             if (e != null)
                 this.curRecvTask.task.SetException(e);
             else
                 this.curRecvTask.task.SetResult(res);
             
+            var waitHandle = this.curRecvTask.ct.WaitHandle;
+            
+            /* Switch to the next task, if available. */
             if (this.recvQueue.Count > 0)
                 this.curRecvTask = this.recvQueue.Dequeue();
             else
                 this.curRecvTask = null;
+            
+            lock (this.parent.waitHandlesLock)
+            {
+                /* Unregister its cancellation object. */
+                this.parent.UnregisterCancellationObject(waitHandle);
+                
+                /* Flush cancelled tasks. */
+                this.FlushCancelledRecvTasksUnsafe();
+            }
+        }
+
+        private void SetSendExceptionUnsafe(ErrorCode ec)
+        {
+            if (this.curSendTask != null)
+                this.FinishSendTask(-1, new HtcsException(ec));
+            else
+                this.sendError = ec;
+        }
+        
+        private void SetRecvExceptionUnsafe(ErrorCode ec)
+        {
+            if (this.curRecvTask != null)
+                this.FinishRecvTask(-1, new HtcsException(ec));
+            else
+                this.recvError = ec;
         }
 
         private Task<int> CreateFinishedTask(int res)
@@ -615,11 +830,25 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     private readonly Lock setLock = new();
     private readonly List<SelectSet> finishedSets = new();
+
+    private readonly Lock waitHandlesLock = new();
+    private readonly List<WaitHandle> waitHandles = new();
+    private readonly Dictionary<WaitHandle, ICancellable> waitHandleMap = new ();
+    private readonly Thread cancelThread;
+    private readonly EventWaitHandle cancelInterruptHandle = new(false, EventResetMode.AutoReset);
+    private bool cancelThreadDone = false;
     
     public HostSocketManagerImpl()
     {
         this.manager = new SocketServerManager();
         this.manager.RegisterSocketsProcessedCallback(this.ProcessedFinishedSets);
+        
+        /* Register the interrupt event to the wait handle list. */
+        this.waitHandles.Add(cancelInterruptHandle);
+        
+        /* Start the cancellation monitor thread. */
+        this.cancelThread = new Thread(this.CancellationThread);
+        this.cancelThread.Start();
     }
 
     public override IHostSocket CreatePort(ref SockAddrHtcs addr)
@@ -823,5 +1052,60 @@ public class HostSocketManagerImpl : IHostSocketManager
                 
         /* Clear the finish set list. */
         this.finishedSets.Clear();
+    }
+
+    private void CancellationThread()
+    {
+        while (!cancelThreadDone)
+        {
+            /* Get an array of handles. */
+            WaitHandle[] handles;
+            lock (waitHandlesLock)
+                handles = this.waitHandles.ToArray();
+            
+            /* Wait for some object to finish. */
+            int id = WaitHandle.WaitAny(handles);
+
+            /* The first entry is the interrupt handle, ignore signals to it. */
+            if (id != 0)
+            {
+                lock (waitHandlesLock)
+                {
+                    /* Do nothing if this object was removed already. */
+                    if (!this.waitHandleMap.TryGetValue(handles[id], out var obj))
+                        continue;
+
+                    /* Cancel the task. */
+                    obj.Cancel();
+                    
+                    /* Unregister this object. */
+                    this.UnregisterCancellationObjectUnsafe(handles[id]);
+                }
+            }
+        }
+    }
+    
+    private void RegisterCancellationObject(WaitHandle ct, ICancellable obj)
+    {
+        lock (waitHandlesLock)
+        {
+            this.waitHandles.Add(ct);
+            this.waitHandleMap.Add(ct, obj);
+        }
+
+        /* Wait the cancellation thread. */
+        this.cancelInterruptHandle.Set();
+    }
+
+    private void UnregisterCancellationObject(WaitHandle ct)
+    {
+        lock (waitHandlesLock)
+            this.UnregisterCancellationObjectUnsafe(ct);
+    }
+
+    private void UnregisterCancellationObjectUnsafe(WaitHandle ct)
+    {
+        this.waitHandles.Remove(ct);
+        this.waitHandleMap.Remove(ct);
     }
 }
