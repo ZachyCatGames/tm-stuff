@@ -7,7 +7,8 @@ public interface IHostSocket : IDisposable
 
     public HostSocketType GetSocketType();
 
-    public HtcsEndPoint GetEndPoint();
+    public HtcsEndPoint? GetLocalEndPoint();
+    public HtcsEndPoint? GetRemoteEndPoint();
 
     public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token);
     

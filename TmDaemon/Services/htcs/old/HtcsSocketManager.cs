@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Google.Protobuf;
 using Test.Htcs;
 
 namespace Test.Services.htcs;
@@ -106,7 +107,7 @@ public class HtcsSocketManager : IDisposable
         
         public HtcsEndPoint Info
         {
-            get => new HtcsEndPoint { Ip = 0x0100007F, Port = (ushort)this.ep.Port, PeerName = this.peerName, PortName = this.portName };
+            get => new HtcsEndPoint { Ip = ByteString.Empty /*0x0100007F*/, Port = (ushort)this.ep.Port, PeerName = this.peerName, PortName = this.portName };
         }
     }
 

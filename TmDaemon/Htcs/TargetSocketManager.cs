@@ -9,8 +9,9 @@ public class TargetSocketManager : IDisposable
         
         public HostSocketType GetSocketType() => HostSocketType.Unbound;
 
-        public HtcsEndPoint GetEndPoint() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
-        
+        public HtcsEndPoint GetLocalEndPoint() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public HtcsEndPoint? GetRemoteEndPoint() => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+
         public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
         public void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
@@ -49,18 +50,25 @@ public class TargetSocketManager : IDisposable
         this.peerName = peerName;
     }
 
-    public void Dispose() => targetSockets.ForEach(x => x.socket.Dispose());
+    public void Dispose()
+    {
+        /* Close every socket. */
+        this.targetSockets.ForEach(x => x.socket.Dispose());
+        
+        /* Force disposals to take effect. */
+        this.hostSocketManager.Flush();
+    }
     
     private bool DoesPortNameExist(string portName) => this.FindPortByName(portName) != null;
 
-    private SocketInfo? FindPortByName(string portName) => targetPorts.Find((sock) => sock.socket.GetEndPoint().PortName == portName);
+    private SocketInfo? FindPortByName(string portName) => targetPorts.Find((sock) => sock.socket.GetLocalEndPoint().PortName == portName);
 
     
     public HtcsEndPoint? GetPortInfoByName(string portName)
     {
         var port = this.FindPortByName(portName);
         if (port is not null)
-            return port?.socket.GetEndPoint();
+            return port?.socket.GetLocalEndPoint();
 
         return null;
     }
@@ -74,7 +82,7 @@ public class TargetSocketManager : IDisposable
             return;
 
         /* Push creation events for all current target ports. */
-        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.socket.GetEndPoint(), Type = PortEventType.Added }));
+        this.targetPorts.ForEach(port => callback.OnNext(new PortEvent { Info = port.socket.GetLocalEndPoint(), Type = PortEventType.Added }));
 
         /* Register the callback. */
         this.portEvObservers.Add(callback);
@@ -90,7 +98,7 @@ public class TargetSocketManager : IDisposable
     public List<HtcsEndPoint> GetPortInfos(int maxCount)
     {
         using var l = socketsLock.EnterScope();
-        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetEndPoint());
+        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetLocalEndPoint());
     }
 
     private SocketInfo GetSocketOrThrowUnsafe(int fd)
@@ -139,7 +147,7 @@ public class TargetSocketManager : IDisposable
             this.targetPorts.Remove(sock);
             
             /* Send an event to each port even observer. */
-            this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = sock.socket.GetEndPoint(), Type = PortEventType.Added }));
+            this.portEvObservers.ForEach(c => c.OnNext(new PortEvent { Info = sock.socket.GetLocalEndPoint(), Type = PortEventType.Added }));
         }
         
         /* Deallocate the file descriptor. */
@@ -199,7 +207,7 @@ public class TargetSocketManager : IDisposable
         this.targetPorts.Add(info);
         
         /* Notify all listeners of the new port. */
-        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetEndPoint(), Type = PortEventType.Added }));
+        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetLocalEndPoint(), Type = PortEventType.Added }));
     }
 
     public void Listen(int fd, int backlogCount)

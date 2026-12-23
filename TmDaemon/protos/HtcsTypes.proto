@@ -7,7 +7,7 @@ package test.Htcs;
 message HtcsEndPoint {
   string peerName = 1;
   string portName = 2;
-  uint32 ip       = 3;
+  bytes ip       = 3;
   uint32 port     = 4;
 }
 
