@@ -2,7 +2,7 @@
 
 namespace Test.Services.env;
 
-public enum EnvErrorCode
+public enum EnvErrorCode : Int32
 {
     /* NOTE: TMA swaps 0 and 1. */
     NotFound                = 0,

@@ -11,16 +11,26 @@ public class HostEnvGetVarTask : ServiceTask
 
     protected override async Task Run()
     {
-        /* Get packet. */
-        Packets.Packet pkt = await this.WaitForPacket();
-        
+        /* Wait for a packet. */
+        string? varName;
+        using (var pktRef = await this.WaitForPacketByRef())
+        {
+            try
+            {
+                varName = pktRef.Packet.ReadString(Packets.Packet.DataMaxSize);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                varName = null;
+            }
+        }
+
         Console.WriteLine("[env] GetEnvVar");
         
-        /* Parse the packet. */
-        string varName = pkt.ReadString(Packets.Packet.DataMaxSize);
-        
-        /* Get the env var. */
-        string? varValue = HostEnvManager.GetEnvironmentVariable(varName);
+        /* Get the env var if the given name is valid. */
+        string? varValue = null;
+        if (varName != null)
+            varValue = HostEnvManager.GetEnvironmentVariable(varName);
         
         /* Setup a reply. */
         Packets.Packet reply = await this.AllocSendPacketAsync();
@@ -32,9 +42,13 @@ public class HostEnvGetVarTask : ServiceTask
             reply.Write((Int32)EnvErrorCode.Success);
             reply.Write(Encoding.UTF8.GetBytes(value));
         }
-        else
+        else if (varName != null)
         {
             reply.Write((Int32)EnvErrorCode.NotFound);
+        }
+        else
+        {
+            reply.Write(EnvErrorCode.MiscError);
         }
 
         /* Send it. */
