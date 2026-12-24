@@ -40,6 +40,9 @@ public class HostSocketManagerImpl : IHostSocketManager
         private readonly List<SelectSet> readSets = new();
         private readonly List<SelectSet> writeSets = new();
         private readonly List<SelectSet> exceptionSets = new();
+
+        public Lock ConfigLock { get; } = new();
+        public SocketConfig Config { get; private set; } = new();
         
         public Socket Socket { get; init; }
         
@@ -62,6 +65,9 @@ public class HostSocketManagerImpl : IHostSocketManager
         /* IHostSocket stuff. */
         public abstract void Dispose();
         public abstract void DisposeImpl();
+
+        public SocketConfig GetConfig() => this.Config;
+        public void SetConfig(SocketConfig conf) => this.Config = conf;
         
         public abstract HostSocketType GetSocketType();
         
@@ -71,6 +77,14 @@ public class HostSocketManagerImpl : IHostSocketManager
         public abstract Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token);
     
         public abstract void Listen(int backlog);
+
+        public int Fcntl(FcntlOperation op, FcntlFlag flag)
+        {
+            lock (this.ConfigLock)
+            {
+                return this.Config.Fcntl(op, flag);
+            }
+        }
 
         public abstract Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
         public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);

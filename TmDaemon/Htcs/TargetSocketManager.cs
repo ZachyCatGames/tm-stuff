@@ -5,7 +5,12 @@ public class TargetSocketManager : IDisposable
 {
     private class UnboundSocket : IHostSocket
     {
+        private SocketConfig config = new();
+
         public void Dispose() {}
+
+        public SocketConfig GetConfig() => this.config;
+        public void SetConfig(SocketConfig conf) => this.config = conf;
         
         public HostSocketType GetSocketType() => HostSocketType.Unbound;
 
@@ -15,6 +20,8 @@ public class TargetSocketManager : IDisposable
         public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
         public void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+
+        public int Fcntl(FcntlOperation op, FcntlFlag flag) => config.Fcntl(op, flag);
 
         public Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         public Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
@@ -122,7 +129,13 @@ public class TargetSocketManager : IDisposable
         var old = this.fileDescriptorManager[fd];
         if (old != null)
         {
+            /* Update the new socket's config. */
+            sock.SetConfig(old.socket.GetConfig());
+
+            /* Destroy the old socket. */
             old.socket.Dispose();
+
+            /* Update the descriptor. */
             this.fileDescriptorManager[fd].socket = sock;
             return old;
         }
@@ -134,11 +147,6 @@ public class TargetSocketManager : IDisposable
             this.socketFdMap.Add(info.socket, fd);
             return info;
         }
-    }
-
-    private void HandleException(int fd, HtcsException exception)
-    {
-        /* TODO: Do any error codes require us to close a socket immediately  */
     }
 
     private void CloseImpl(int fd, SocketInfo sock)
@@ -268,6 +276,12 @@ public class TargetSocketManager : IDisposable
     {
         var sock = this.GetSocketOrThrow(fd);
         return await sock.socket.SendAsync(buffer, flags, ct);
+    }
+
+    public int Fcntl(int fd, FcntlOperation op, FcntlFlag flag)
+    {
+        var sock = this.GetSocketOrThrow(fd);
+        return sock.socket.Fcntl(op, flag);
     }
 
     private List<IHostSocket> GetSocketListFromFdList(List<int> fds)
