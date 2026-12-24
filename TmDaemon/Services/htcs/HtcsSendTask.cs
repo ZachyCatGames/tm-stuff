@@ -35,13 +35,18 @@ public class HtcsSendTask : ServiceTask
             Debug.Assert(Unsafe.SizeOf<Reply>() == 0xC);
         }
     }
-    
-    private Int32 sentSoFar;
-    private TargetSocketManager htcsManager;
 
-    public HtcsSendTask(IService parent, TargetSocketManager manager, uint taskId) : base(parent, TaskType.Send, taskId, 0)
+    private const int ProgressUpdateInterval = 500;
+
+    private readonly TargetSocketManager htcsManager;
+    private Int32 sentSoFar;
+    private Int32 packetNum;
+    private bool useSendProgress;
+
+    public HtcsSendTask(IService parent, TargetSocketManager manager, uint taskId, bool useSendProgress) : base(parent, TaskType.Send, taskId, 0)
     {
         this.htcsManager = manager;
+        this.useSendProgress = useSendProgress;
     }
 
     async Task<bool> ProcessImpl(Packet pkt)
@@ -101,6 +106,17 @@ public class HtcsSendTask : ServiceTask
         /* Increment sent count. */
         this.sentSoFar += retval;
 
+        /* If progress updates are enabled, check if we need to send one. */
+        if (this.useSendProgress)
+        {
+            /* Advance packet num. */
+            this.packetNum++;
+
+            /* Send an update every $NUM packets. */
+            if (this.packetNum % ProgressUpdateInterval == 0)
+                await this.SendProgressUpdate();
+        }
+
         return false;
     }
 
@@ -129,6 +145,19 @@ public class HtcsSendTask : ServiceTask
         pkt.isInitiate = false;
         pkt.Write(reply);
 
+        await this.SendPacketAsync(pkt);
+    }
+
+    private async Task SendProgressUpdate()
+    {
+        var pkt = await this.AllocSendPacketAsync();
+
+        /* Setup reply. */
+        pkt.isInitiate = false;
+        pkt.taskType   = TaskType.SendProgressUpdate;
+        pkt.Write(this.packetNum);
+
+        /* Send it. */
         await this.SendPacketAsync(pkt);
     }
 

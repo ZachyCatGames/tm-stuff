@@ -7,11 +7,13 @@ namespace Test.Services.htcs;
 public class HostHtcsService : ServiceBase
 {
     const uint ServiceId = 0xB644D830;
-    private TargetSocketManager manager;
+    private readonly TargetSocketManager manager;
+    private bool useSendProgress;
 
-    public HostHtcsService(ServiceManager mgr, TargetSocketManager portMgr) : base(ServiceId, mgr)
+    public HostHtcsService(ServiceManager mgr, TargetSocketManager portMgr, bool useSendProgress) : base(ServiceId, mgr)
     {
         manager = portMgr;
+        this.useSendProgress = useSendProgress;
     }
 
     public override ServiceTask? ProcessNewRequest(Packets.Packet pkt)

@@ -31,7 +31,8 @@ public class Target : IDisposable
 
     private const string RemoteVideoPortName = "iywys@$remoteVideo";
 
-    private const int BcidVersionForPmStateUpdates = 66;
+    private const int BcidVersionForPmStateUpdates          = 66;
+    private const int BcidVersionForHtcsSendProgressUpdates = 93;
     
     private readonly ITargetManager parent;
 
@@ -62,7 +63,8 @@ public class Target : IDisposable
     
     public TargetInfo Info { get; private set; }
     
-    public bool SupportsPmStateUpdates => BcidVersionForPmStateUpdates <= Info.BcidVersion;
+    public bool SupportsPmStateUpdates          => BcidVersionForPmStateUpdates <= Info.BcidVersion;
+    public bool SupportsHtcsSendProgressUpdates => BcidVersionForHtcsSendProgressUpdates <= Info.BcidVersion;
 
     private async Task OnPmStateChanged(TargetEventType trans)
     {
