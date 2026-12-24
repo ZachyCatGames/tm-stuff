@@ -4,6 +4,17 @@ namespace Test.Htcs;
 
 public class SocketConfig
 {
+    private enum ShutdownFlag
+    {
+        Read  = 1,
+        Write = 2,
+    }
+
+    private ShutdownFlag shutdown = 0;
+
+    public bool IsReadShutdown => (this.shutdown & ShutdownFlag.Read) != 0;
+    public bool IsWriteShutdown => (this.shutdown & ShutdownFlag.Write) != 0;
+
     public FcntlFlag Flags { get; private set; }
     
     public bool IsNonBlocking => (this.Flags & FcntlFlag.HTCS_O_NONBLOCK) != 0;
@@ -32,5 +43,13 @@ public class SocketConfig
             default:
                 throw new HtcsException(ErrorCode.HTCS_EINVAL);
         }
+    }
+
+    public void Shutdown (ShutdownType type)
+    {
+        if (type == ShutdownType.HTCS_SHUT_RD || type == ShutdownType.HTCS_SHUT_RDWR)
+            this.shutdown |= ShutdownFlag.Read;
+        if (type == ShutdownType.HTCS_SHUT_WR || type == ShutdownType.HTCS_SHUT_RDWR)
+            this.shutdown |= ShutdownFlag.Write;
     }
 }

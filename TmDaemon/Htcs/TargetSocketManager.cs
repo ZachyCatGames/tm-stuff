@@ -19,7 +19,9 @@ public class TargetSocketManager : IDisposable
 
         public Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
     
-        public void Listen(int backlog) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
+        public void Listen(int backlog) {}
+
+        public void Shutdown(ShutdownType type) {}
 
         public int Fcntl(FcntlOperation op, FcntlFlag flag) => config.Fcntl(op, flag);
 
@@ -282,6 +284,12 @@ public class TargetSocketManager : IDisposable
     {
         var sock = this.GetSocketOrThrow(fd);
         return sock.socket.Fcntl(op, flag);
+    }
+
+    public void Shutdown(int fd, ShutdownType type)
+    {
+        var sock = this.GetSocketOrThrow(fd);
+        sock.socket.Shutdown(type);
     }
 
     private List<IHostSocket> GetSocketListFromFdList(List<int> fds)

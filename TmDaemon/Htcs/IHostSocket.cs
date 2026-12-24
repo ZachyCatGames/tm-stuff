@@ -17,6 +17,8 @@ public interface IHostSocket : IDisposable
     
     public void Listen(int backlog);
 
+    public void Shutdown(ShutdownType type);
+
     public int Fcntl(FcntlOperation op, FcntlFlag flag);
 
     public Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
