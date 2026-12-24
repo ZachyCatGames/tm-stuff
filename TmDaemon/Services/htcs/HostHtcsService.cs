@@ -46,6 +46,9 @@ public class HostHtcsService : ServiceBase
             case TaskType.Send:
                 task = this.ProcessSend(pkt);
                 break;
+            case TaskType.Shutdown:
+                task = this.ProcessShutdown(pkt);
+                break;
             case TaskType.Fcntl:
                 task = this.ProcessFcntl(pkt);
                 break;
@@ -69,6 +72,7 @@ public class HostHtcsService : ServiceBase
     HtcsAcceptTask ProcessAccept(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsRecvTask ProcessRecv(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsSendTask ProcessSend(Packet pkt) => new (this, manager, pkt.taskId, this.useSendProgress);
+    HtcsShutdownTask ProcessShutdown(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsFcntlTask ProcessFcntl(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsSelectTask ProcessSelect(Packet pkt) => new(this, manager, pkt.taskId);
 

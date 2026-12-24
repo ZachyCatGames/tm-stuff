@@ -29,7 +29,7 @@ public class HtcsFcntlTask : HtcsTaskBase
             }
             catch (IndexOutOfRangeException)
             {
-                this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
+                await this.SendStandardReply(-1, ErrorCode.HTCS_EMSGSIZE, -1);
                 return;
             }
         }
