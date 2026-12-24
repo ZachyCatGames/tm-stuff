@@ -143,34 +143,23 @@ public class HostSocketManagerImpl : IHostSocketManager
         public void FinishWriteSelectSets() => this.FinishSelectSetsImpl(this.writeSets,     x => x.write.Add(this));
         public void FinishErrorSelectSets() => this.FinishSelectSetsImpl(this.exceptionSets, x => x.exception.Add(this));
 
-        private void RegisterSelectSetImpl(List<SelectSet> sets, SelectSet set)
-        {
-            lock (this.selectSetsLock)
-                sets.Add(set);
-        }
+        private void RegisterSelectSetImpl(List<SelectSet> sets, SelectSet set) => sets.Add(set);
 
-        private void UnregisterSelectSetImpl(List<SelectSet> sets, SelectSet set)
-        {
-            lock (this.selectSetsLock)
-                sets.Remove(set);
-        }
+        private void UnregisterSelectSetImpl(List<SelectSet> sets, SelectSet set) => sets.Remove(set);
 
         private delegate void InsertFunc(SelectSet s);
         private void FinishSelectSetsImpl(List<SelectSet> selectSets, InsertFunc insertFunc)
         {
-            lock (this.selectSetsLock)
+
+            foreach (var set in selectSets)
             {
-                foreach (var set in selectSets)
+                insertFunc(set);
+                if (!set.finished)
                 {
-                    insertFunc(set);
-                    if (!set.finished)
-                    {
-                        set.finished = true;
-                        this.parent.FinishSelectSet(set);
-                    }
+                    set.finished = true;
+                    this.parent.FinishSelectSet(set);
                 }
             }
-
         }
     }
     
@@ -277,25 +266,28 @@ public class HostSocketManagerImpl : IHostSocketManager
                 throw new HtcsException(ErrorCode.HTCS_EAGAIN);
 
             /* If this is the only task, try just accepting. */
-            try
+            if (active == 0)
             {
-                var rawSock = this.Socket.Accept();
-
-                /* If that succeeded, register the socket and return. */
-                if (rawSock != null)
+                try
                 {
-                    var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
-                    return this.CreateFinishedTask(sock);
+                    var rawSock = this.Socket.Accept();
+
+                    /* If that succeeded, register the socket and return. */
+                    if (rawSock != null)
+                    {
+                        var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+                        return this.CreateFinishedTask(sock);
+                    }
                 }
-            }
-            catch (SocketException e)
-            {
-                if (e.SocketErrorCode != SocketError.WouldBlock)
-                    return this.CreateExceptionTask(Conversions.SocketErrorToError(e.SocketErrorCode));
-            }
-            catch (Exception)
-            {
-                return this.CreateExceptionTask(ErrorCode.HTCS_EUNKNOWN);
+                catch (SocketException e)
+                {
+                    if (e.SocketErrorCode != SocketError.WouldBlock)
+                        return this.CreateErrorTask(Conversions.SocketErrorToError(e.SocketErrorCode));
+                }
+                catch (Exception)
+                {
+                    return this.CreateErrorTask(ErrorCode.HTCS_EUNKNOWN);
+                }
             }
 
             bool idle = this.IsIdle;
@@ -321,12 +313,28 @@ public class HostSocketManagerImpl : IHostSocketManager
             return src.Task;
         }
 
-        private Task<(IHostSocket, SockAddrHtcs)> CreateExceptionTask(ErrorCode error)
+        private Task<(IHostSocket, SockAddrHtcs)> CreateErrorTask(ErrorCode error)
         {
             var src = new TaskCompletionSource<(IHostSocket, SockAddrHtcs)>();
             src.SetException(new HtcsException(error));
             return src.Task;
         }
+
+        private void FinishTask(HostSessionSocket sock)
+        {
+            var top = this.taskQueue.Dequeue();
+            top.Task.SetResult((sock, sock.GetAddress()));
+            this.parent.UnregisterCancellationObject(top.CancelToken.WaitHandle);
+        }
+
+        private void FinishTaskWithException(Exception error)
+        {
+            var top = this.taskQueue.Dequeue();
+            top.Task.SetException(error);
+            this.parent.UnregisterCancellationObject(top.CancelToken.WaitHandle);
+        }
+
+        private void FinishTaskWithError(ErrorCode error) => this.FinishTaskWithException(new HtcsException(error));
 
         public override void Listen(int backlog)
         {
@@ -367,27 +375,34 @@ public class HostSocketManagerImpl : IHostSocketManager
             catch (SocketException e)
             {
                 if (e.SocketErrorCode != SocketError.WouldBlock)
-                    throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
+                    this.FinishTaskWithError(ResultConversion.SocketToHtcs(e.SocketErrorCode));
                 return;
             }
             catch (ObjectDisposedException)
             {
-                throw new HtcsException(ErrorCode.HTCS_EINTR);
+                this.FinishTaskWithError(ErrorCode.HTCS_EINTR);
+                return;
             }
             catch (Exception)
             {
-                throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
+                this.FinishTaskWithError(ErrorCode.HTCS_EUNKNOWN);
+                return;
             }
 
             /* Register the new session. */
-            var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+            HostSessionSocket sock;
+            try
+            {
+                sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+            }
+            catch (Exception e)
+            {
+                this.FinishTaskWithException(e);
+                return;
+            }
 
             /* Finish the top task. */
-            var top = this.taskQueue.Dequeue();
-            top.Task.SetResult((sock, sock.GetAddress()));
-            
-            /* Remove its cancellation object. */
-            this.parent.UnregisterCancellationObject(top.CancelToken.WaitHandle);
+            this.FinishTask(sock);
 
             /* Flush any canceled tasks. */
             this.FlushCancelledTasksUnsafe();
@@ -585,14 +600,14 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Return a closed error if this socket is closed. */
             if (this.closed)
-                return this.CreateExceptionTask(ErrorCode.HTCS_EBADF);
+                return this.CreateErrorTask(ErrorCode.HTCS_EBADF);
             
             /* Check if we hit an error. */
             if (this.sendQueue.Count == 0 && this.sendError != null)
             {
                 var err = this.sendError;
                 this.sendError = null;
-                return CreateExceptionTask((ErrorCode)this.sendError);
+                return CreateErrorTask((ErrorCode)this.sendError);
             }
 
             /* If this is the first / only task and the buffer isn't full, try immediately copying. */
@@ -651,7 +666,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             
             /* Return a closed error if this socket is closed. */
             if (this.closed)
-                return this.CreateExceptionTask(ErrorCode.HTCS_EBADF);
+                return this.CreateErrorTask(ErrorCode.HTCS_EBADF);
             
             /* Check if this socket has been shutdown. */
             if (this.recvShutdown)
@@ -662,7 +677,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             {
                 var err = this.recvError;
                 this.recvError = null;
-                return CreateExceptionTask((ErrorCode)this.sendError);
+                return CreateErrorTask((ErrorCode)this.sendError);
             }
 
             /* If this is the first/only task, try pulling data directly off the buffer. */
@@ -1051,7 +1066,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             return task.Task;
         }
 
-        private Task<int> CreateExceptionTask(ErrorCode error)
+        private Task<int> CreateErrorTask(ErrorCode error)
         {
             var task = new TaskCompletionSource<int>();
             task.SetException(new HtcsException(error));
@@ -1084,6 +1099,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     private readonly EventWaitHandle cancelInterruptHandle = new(false, EventResetMode.AutoReset);
     private bool cancelThreadDone = false;
 
+    private readonly Lock sessionIdAllocLock = new();
     private readonly DescriptorAllocator sessionIdAllocator = new(MaxSessionCount);
     
     public HostSocketManagerImpl()
@@ -1115,7 +1131,10 @@ public class HostSocketManagerImpl : IHostSocketManager
         }
         
         /* Create a new socket. */
-        var rawSock = new Socket(System.Net.Sockets.AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var rawSock = new Socket(System.Net.Sockets.AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+        {
+            Blocking = false,
+        };
         
         /* Bind it to any port. */
         rawSock.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -1133,18 +1152,22 @@ public class HostSocketManagerImpl : IHostSocketManager
         /* Create a port object. */
         var port = new HostPortSocket(this, rawSock, info);
 
-        /* Create an entry for this peer if needed. */
-        if (!this.peerList.TryGetValue(info.PeerName, out ports))
-        {
-            ports = new PortCollection();
-            this.peerList.Add(info.PeerName, ports);
-        }
-        
         /* Register the port. */
         this.manager.RegisterSocket(port);
         
-        /* Register the port name. */
-        ports.ports.Add(info.PortName, port);
+        lock (this.peerListLock)
+        {
+            /* Create an entry for this peer if needed. */
+            if (!this.peerList.TryGetValue(info.PeerName, out ports))
+            {
+                ports = new PortCollection();
+                this.peerList.Add(info.PeerName, ports);
+            }
+
+            /* Register the port name. */
+            ports.ports.Add(info.PortName, port);
+        }
+
         
         return port;
     }
@@ -1221,7 +1244,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         };
 
         /* Register the set with each socket. */
-        using (var l = this.setLock.EnterScope())
+        lock (this.setLock)
         {
             registerImpl(readSockets,  (impl, set) => impl.RegisterReadSelectSet(set));
             registerImpl(writeSockets, (impl, set) => impl.RegisterWriteSelectSet(set));
@@ -1247,7 +1270,7 @@ public class HostSocketManagerImpl : IHostSocketManager
         };
         
         /* Unregister the set with each socket and copy the results to the input lists. */
-        using (var l = this.setLock.EnterScope())
+        lock (this.setLock)
         {
             unregisterImpl(readSockets,  set.read,      (impl, set) => impl.UnregisterReadSelectSet(set));
             unregisterImpl(writeSockets, set.write,     (impl, set) => impl.UnregisterWriteSelectSet(set));
@@ -1259,15 +1282,17 @@ public class HostSocketManagerImpl : IHostSocketManager
 
     public override IPEndPoint? GetPortEndPoint(string host, string portName)
     {
-        using var l = peerListLock.EnterScope();
+        HostPortSocket sock;
+        lock (peerListLock)
+        {
+            /* Try to find the host. */
+            if (!this.peerList.TryGetValue(host, out PortCollection collection))
+                return null;
 
-        /* Try to find the host. */
-        if (!this.peerList.TryGetValue(host, out PortCollection collection))
-            return null;
-        
-        /* Try to find the port. */
-        if (!collection.ports.TryGetValue(portName, out HostPortSocket sock))
-            return null;
+            /* Try to find the port. */
+            if (!collection.ports.TryGetValue(portName, out sock))
+                return null;
+        }
 
         return sock.GetEndpoint();
     }
@@ -1282,8 +1307,12 @@ public class HostSocketManagerImpl : IHostSocketManager
         this.manager.UnregisterSocket(sock);
 
         /* Unregister its name. */
-        Debug.Assert(this.peerList.ContainsKey(ep.PeerName));
-        this.peerList[ep.PeerName].ports.Remove(ep.PortName);
+        lock (this.peerListLock)
+        {
+            Debug.Assert(this.peerList.ContainsKey(ep.PeerName));
+            this.peerList[ep.PeerName].ports.Remove(ep.PortName);
+        }
+
     }
 
     private void UnregisterSession(HostSessionSocket sock)
@@ -1292,7 +1321,8 @@ public class HostSocketManagerImpl : IHostSocketManager
         this.manager.UnregisterSocket(sock);
         
         /* Free its session id. */
-        this.sessionIdAllocator.Free(sock.SessionId);
+        lock (this.sessionIdAllocLock)
+            this.sessionIdAllocator.Free(sock.SessionId);
     }
 
     private void FinishSelectSet(SelectSet set) => this.finishedSets.Add(set);
@@ -1309,48 +1339,52 @@ public class HostSocketManagerImpl : IHostSocketManager
         var rawRemoteEp = (IPEndPoint)rawSock.RemoteEndPoint;
         
         /* Allocate a session id. */
-        int sessionId = this.sessionIdAllocator.Allocate();
-        if (sessionId < 0)
-            throw new HtcsException(ErrorCode.HTCS_EMFILE);
-        
-        /* Setup session name. */
-        string sessionName = SessionNamePrefix + sessionId;
-        
-        /* Setup local endpoint info. */
-        var localEp = new HtcsEndPoint()
+        int sessionId;
+        lock (this.sessionIdAllocLock)
         {
-            Ip = ByteString.CopyFrom(rawLocalEp.Address.GetAddressBytes()),
-            Port = (uint)rawLocalEp.Port,
-            PeerName = hostName,
-            PortName = sessionName
-        };
-        
-        /* Setup remote endpoint info. */
-        var remoteEp = new HtcsEndPoint()
-        {
-            Ip = ByteString.CopyFrom(rawRemoteEp.Address.GetAddressBytes()),
-            Port = (uint)rawRemoteEp.Port,
-            PeerName = "Host", // TODO
-            PortName = "FIXME" // TODO: Need to somehow communicate this b/w targets
-        };
-        
-        /* Make it non-blocking. */
-        rawSock.Blocking = false;
-        
-        var sock = new HostSessionSocket(this, rawSock, localEp, remoteEp, sessionId);
+            sessionId = this.sessionIdAllocator.Allocate();
+            if (sessionId < 0)
+                throw new HtcsException(ErrorCode.HTCS_EMFILE);
+        }
 
-        /* Register the session. */
         try
         {
-            this.manager.RegisterSocket(sock);
-        }
-        catch (Exception e)
-        {
-            sock.Socket.Dispose();
-            this.sessionIdAllocator.Free(sessionId);
-        }
+            /* Setup session name. */
+            string sessionName = SessionNamePrefix + sessionId;
+        
+            /* Setup local endpoint info. */
+            var localEp = new HtcsEndPoint()
+            {
+                Ip = ByteString.CopyFrom(rawLocalEp.Address.GetAddressBytes()),
+                Port = (uint)rawLocalEp.Port,
+                PeerName = hostName,
+                PortName = sessionName
+            };
 
-        return sock;
+            /* Setup remote endpoint info. */
+            var remoteEp = new HtcsEndPoint()
+            {
+                Ip = ByteString.CopyFrom(rawRemoteEp.Address.GetAddressBytes()),
+                Port = (uint)rawRemoteEp.Port,
+                PeerName = "Host", // TODO
+                PortName = "FIXME" // TODO: Need to somehow communicate this b/w targets
+            };
+
+            /* Make it non-blocking. */
+            rawSock.Blocking = false;
+
+            var sock = new HostSessionSocket(this, rawSock, localEp, remoteEp, sessionId);
+
+            /* Register the session. */
+            this.manager.RegisterSocket(sock);
+
+            return sock;
+        }
+        catch (Exception)
+        {
+            this.sessionIdAllocator.Free(sessionId);
+            throw;
+        }
     }
 
     private void ProcessedFinishedSets()
