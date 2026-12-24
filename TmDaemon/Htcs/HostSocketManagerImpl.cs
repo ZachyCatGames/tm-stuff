@@ -82,9 +82,13 @@ public class HostSocketManagerImpl : IHostSocketManager
         {
             lock (this.ConfigLock)
             {
-                return this.Config.Fcntl(op, flag);
+                int v = this.Config.Fcntl(op, flag);
+                this.OnFcntlUpdate(op, flag, v);
+                return v;
             }
         }
+
+        public virtual void OnFcntlUpdate(FcntlOperation op, FcntlFlag flag, int retval) {}
 
         public abstract Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
         public abstract Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token);
@@ -173,29 +177,40 @@ public class HostSocketManagerImpl : IHostSocketManager
     
     private class HostPortSocket : HostSocketImplBase
     {
-        private ref struct AcceptSession : IDisposable
+        private class AcceptCounter
         {
-            private ref int acceptCounter;
+            private int count = 0;
+
+            public int Count => this.count;
+            public bool IsFree => this.Count == 0;
+
+            public int Increment() => Interlocked.Increment(ref this.count);
+            public int Decrement() => Interlocked.Decrement(ref this.count);
+        }
+
+        private struct AcceptSession : IDisposable
+        {
+            private AcceptCounter acceptCounter;
 
             public int EntryValue { get; init; }
 
-            public AcceptSession(ref int a)
+            public AcceptSession(AcceptCounter a)
             {
-                this.acceptCounter = ref a;
-                this.EntryValue = Interlocked.Increment(ref this.acceptCounter);
+                this.acceptCounter = a;
+                this.EntryValue = a.Increment();
             }
 
             public void Dispose()
             {
-                Interlocked.Decrement(ref this.acceptCounter);
+                this.acceptCounter.Decrement();
             }
         }
 
-        private int currentlyAccepting = 0;
+        private AcceptCounter currentlyAccepting;
         private int backlog = -1;
         private bool closed = false;
         
-        public override bool CanRead  => this.currentlyAccepting == 0 && this.HasReadSets; // TODO?
+        public override bool CanRead  => this.currentlyAccepting.IsFree && this.HasReadSets; // TODO?
         public override bool CanWrite => false;
         public override bool CheckError => false;
 
@@ -224,11 +239,15 @@ public class HostSocketManagerImpl : IHostSocketManager
             if (this.backlog < 0)
                 throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-            using (var sess = new AcceptSession(ref this.currentlyAccepting))
+            using (var sess = new AcceptSession(this.currentlyAccepting))
             {
                 /* If we're past the backlog count, bail. */
                 if (sess.EntryValue > backlog && backlog > 0)
                     throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
+
+                /* If we're non-blocking and there's an ongoing accept, bail. */
+                if (sess.EntryValue > 0 && this.Config.IsNonBlocking)
+                    throw new HtcsException(ErrorCode.HTCS_EAGAIN);
 
                 /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
                 Socket rawSock;
@@ -269,6 +288,13 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.backlog = backlog;
             this.Socket.Listen(backlog);
         }
+
+        public override void OnFcntlUpdate(FcntlOperation op, FcntlFlag flag, int retval)
+        {
+            /* Update non blocking flag. */
+            if (op == FcntlOperation.HTCS_F_SETFL)
+                this.Socket.Blocking = !this.Config.IsNonBlocking;
+        }
         
         public override Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
         public override Task<int> RecvAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token) => throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
@@ -283,7 +309,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             Debug.Assert(false);
         }
         
-        public override bool IsReadIdle(bool sockAvail) => sockAvail && this.currentlyAccepting == 0;
+        public override bool IsReadIdle(bool sockAvail) => sockAvail && this.currentlyAccepting.IsFree;
 
         public override bool IsWriteIdle(bool sockAvail) => false;
     }
