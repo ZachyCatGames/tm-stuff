@@ -281,7 +281,7 @@ public class HostSocketManagerImpl : IHostSocketManager
                 }
                 catch (SocketException e)
                 {
-                    if (e.SocketErrorCode != SocketError.WouldBlock)
+                    if (e.SocketErrorCode != SocketError.WouldBlock || this.Config.IsNonBlocking)
                         return this.CreateErrorTask(Conversions.SocketErrorToError(e.SocketErrorCode));
                 }
                 catch (Exception)
