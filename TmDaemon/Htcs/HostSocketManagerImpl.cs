@@ -177,40 +177,54 @@ public class HostSocketManagerImpl : IHostSocketManager
     
     private class HostPortSocket : HostSocketImplBase
     {
-        private class AcceptCounter
+        private class AcceptTask
         {
-            private int count = 0;
+            public TaskCompletionSource<(IHostSocket, SockAddrHtcs)> Task { get; } = new();
+            public CancellationToken CancelToken { get; }
+            public bool IsCancelled { get; set; } = false;
 
-            public int Count => this.count;
-            public bool IsFree => this.Count == 0;
-
-            public int Increment() => Interlocked.Increment(ref this.count);
-            public int Decrement() => Interlocked.Decrement(ref this.count);
-        }
-
-        private struct AcceptSession : IDisposable
-        {
-            private AcceptCounter acceptCounter;
-
-            public int EntryValue { get; init; }
-
-            public AcceptSession(AcceptCounter a)
+            public AcceptTask(CancellationToken ct)
             {
-                this.acceptCounter = a;
-                this.EntryValue = a.Increment();
-            }
-
-            public void Dispose()
-            {
-                this.acceptCounter.Decrement();
+                this.CancelToken = ct;
             }
         }
 
-        private AcceptCounter currentlyAccepting;
+        private class CancellationObserver : ICancellable
+        {
+            private HostPortSocket parent;
+            private AcceptTask task;
+
+            public CancellationObserver(HostPortSocket parent, AcceptTask task)
+            {
+                this.parent = parent;
+                this.task = task;
+            }
+
+            public void Cancel()
+            {
+                lock (this.parent.taskLock)
+                {
+                    /* Cancel the task. */
+                    this.task.Task.SetCanceled();
+                    this.task.IsCancelled = true;
+
+                    /* Flush cancelled tasks. */
+                    this.parent.FlushCancelledTasksUnsafe();
+                }
+            }
+        }
+
         private int backlog = -1;
         private bool closed = false;
+
+        private Queue<AcceptTask> taskQueue = new();
+        private Lock taskLock = new();
+
+        private int ActiveTaskCount => this.taskQueue.Count;
+
+        private bool IsIdle => this.ActiveTaskCount == 0;
         
-        public override bool CanRead  => this.currentlyAccepting.IsFree && this.HasReadSets; // TODO?
+        public override bool CanRead  => !this.IsIdle;
         public override bool CanWrite => false;
         public override bool CheckError => false;
 
@@ -233,54 +247,91 @@ public class HostSocketManagerImpl : IHostSocketManager
         
         public override HostSocketType GetSocketType() => HostSocketType.Port;
 
-        public override async Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token)
+        public async override Task<(IHostSocket, SockAddrHtcs)> AcceptAsync(CancellationToken token)
         {
+            try
+            {
+                return await this.AcceptAsyncImpl(token);
+            }
+            catch (TaskCanceledException)
+            {
+                throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
+            }
+        }
+
+        private Task<(IHostSocket, SockAddrHtcs)> AcceptAsyncImpl(CancellationToken token)
+        {
+            using var l = this.taskLock.EnterScope();
+
             /* Listen must have been called. */
+            int active = this.ActiveTaskCount;
             if (this.backlog < 0)
                 throw new HtcsException(ErrorCode.HTCS_ENOTCONN);
 
-            using (var sess = new AcceptSession(this.currentlyAccepting))
+            /* If we're past the backlog count, bail. */
+            if (backlog > 0 && active >= this.backlog)
+                throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
+
+            /* If we're non-blocking and there's an ongoing accept, bail. */
+            if (active > 0 && this.Config.IsNonBlocking)
+                throw new HtcsException(ErrorCode.HTCS_EAGAIN);
+
+            /* If this is the only task, try just accepting. */
+            try
             {
-                /* If we're past the backlog count, bail. */
-                if (sess.EntryValue > backlog && backlog > 0)
-                    throw new HtcsException(ErrorCode.HTCS_ECONNREFUSED);
+                var rawSock = this.Socket.Accept();
 
-                /* If we're non-blocking and there's an ongoing accept, bail. */
-                if (sess.EntryValue > 0 && this.Config.IsNonBlocking)
-                    throw new HtcsException(ErrorCode.HTCS_EAGAIN);
-
-                /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
-                Socket rawSock;
-                try
+                /* If that succeeded, register the socket and return. */
+                if (rawSock != null)
                 {
-                    rawSock = await this.Socket.AcceptAsync(token);
+                    var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+                    return this.CreateFinishedTask(sock);
                 }
-                catch (SocketException e)
-                {
-                    throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
-                }
-                catch (ObjectDisposedException)
-                {
-                    throw new HtcsException(ErrorCode.HTCS_EINTR);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw new HtcsException(ErrorCode.HTCS_ENETDOWN);
-                }
-                catch (Exception)
-                {
-                    throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
-                }
-
-                /* Register the new session. */
-                var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
-            
-                return (sock, sock.GetAddress());
             }
+            catch (SocketException e)
+            {
+                if (e.SocketErrorCode != SocketError.WouldBlock)
+                    return this.CreateExceptionTask(Conversions.SocketErrorToError(e.SocketErrorCode));
+            }
+            catch (Exception)
+            {
+                return this.CreateExceptionTask(ErrorCode.HTCS_EUNKNOWN);
+            }
+
+            bool idle = this.IsIdle;
+
+            /* Create and register a new task. */
+            var task = new AcceptTask(token);
+            this.taskQueue.Enqueue(task);
+
+            /* If we were idle before, wake the socket mgr. */
+            if (idle)
+                this.parent.manager.InterruptWorker();
+
+            /* Register a cancellation object. */
+            this.parent.RegisterCancellationObject(task.CancelToken.WaitHandle, new CancellationObserver(this, task));
+
+            return task.Task.Task; // lol
+        }
+
+        private Task<(IHostSocket, SockAddrHtcs)> CreateFinishedTask(HostSessionSocket sock)
+        {
+            var src = new TaskCompletionSource<(IHostSocket, SockAddrHtcs)>();
+            src.SetResult((sock, sock.GetAddress()));
+            return src.Task;
+        }
+
+        private Task<(IHostSocket, SockAddrHtcs)> CreateExceptionTask(ErrorCode error)
+        {
+            var src = new TaskCompletionSource<(IHostSocket, SockAddrHtcs)>();
+            src.SetException(new HtcsException(error));
+            return src.Task;
         }
 
         public override void Listen(int backlog)
         {
+            using var l = this.taskLock.EnterScope();
+
             /* Raise to 0 if below 0. */
             if (backlog < 0)
                 backlog = 0;
@@ -301,7 +352,51 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public override void OnReadReadyImpl()
         {
-            /* ... */
+            using var l = this.taskLock.EnterScope();
+
+            /* Do nothing if we have no tasks. */
+            if (this.IsIdle)
+                return;
+
+            /* NOTE: using standard AcceptAsync here since it seems fine for this(?) */
+            Socket rawSock;
+            try
+            {
+                rawSock = this.Socket.Accept();
+            }
+            catch (SocketException e)
+            {
+                if (e.SocketErrorCode != SocketError.WouldBlock)
+                    throw new HtcsException(ResultConversion.SocketToHtcs(e.SocketErrorCode));
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new HtcsException(ErrorCode.HTCS_EINTR);
+            }
+            catch (Exception)
+            {
+                throw new HtcsException(ErrorCode.HTCS_EUNKNOWN);
+            }
+
+            /* Register the new session. */
+            var sock = this.parent.RegisterSession(rawSock, this.GetLocalEndPoint().PeerName);
+
+            /* Finish the top task. */
+            var top = this.taskQueue.Dequeue();
+            top.Task.SetResult((sock, sock.GetAddress()));
+            
+            /* Remove its cancellation object. */
+            this.parent.UnregisterCancellationObject(top.CancelToken.WaitHandle);
+
+            /* Flush any canceled tasks. */
+            this.FlushCancelledTasksUnsafe();
+        }
+
+        private void FlushCancelledTasksUnsafe()
+        {
+            while (this.taskQueue.Count > 0 && this.taskQueue.Peek().IsCancelled)
+                this.taskQueue.Dequeue();
         }
 
         public override void OnWriteReadyImpl()
@@ -309,7 +404,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             Debug.Assert(false);
         }
         
-        public override bool IsReadIdle(bool sockAvail) => sockAvail && this.currentlyAccepting.IsFree;
+        public override bool IsReadIdle(bool sockAvail) => sockAvail && this.IsIdle;
 
         public override bool IsWriteIdle(bool sockAvail) => false;
     }
