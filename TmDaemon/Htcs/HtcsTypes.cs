@@ -25,7 +25,7 @@ public enum FcntlOperation : Int32
 
 public enum FcntlFlag : Int32
 {
-    HTCS_O_NONBLOCK,
+    HTCS_O_NONBLOCK = 4,
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
