@@ -68,7 +68,7 @@ public class HostHtcsService : ServiceBase
     HtcsListenTask ProcessListen(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsAcceptTask ProcessAccept(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsRecvTask ProcessRecv(Packet pkt) => new (this, manager, pkt.taskId);
-    HtcsSendTask ProcessSend(Packet pkt) => new (this, manager, pkt.taskId);
+    HtcsSendTask ProcessSend(Packet pkt) => new (this, manager, pkt.taskId, this.useSendProgress);
     HtcsFcntlTask ProcessFcntl(Packet pkt) => new (this, manager, pkt.taskId);
     HtcsSelectTask ProcessSelect(Packet pkt) => new(this, manager, pkt.taskId);
 

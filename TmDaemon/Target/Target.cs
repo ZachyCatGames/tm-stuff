@@ -114,7 +114,7 @@ public class Target : IDisposable
         this.targetSocketManager = new TargetSocketManager(this.hostSocketManager, this.Info.SerialNumber);
         
         /* Create services. */
-        this.htcsService   = new HostHtcsService(serviceManager, this.targetSocketManager);
+        this.htcsService   = new HostHtcsService(serviceManager, this.targetSocketManager, this.SupportsHtcsSendProgressUpdates);
         this.hioService    = new HostIOService(serviceManager, this.hostfsManager);
         this.hioDirService = new HostDirectoryIOService(serviceManager, this.hostfsManager);
         this.envService    = new HostEnvService(serviceManager);

@@ -94,17 +94,20 @@ public class HtcsSendTask : ServiceTask
             DebugUtil.DebugBreak();
         }
 
+        /* Increment sent count. */
+        this.sentSoFar += retval;
+
         /* End if this is the final packet or we hit an error. */
         if (req.IsLast != 0 || retval < 0)
         {
+            if (retval >= 0)
+                retval = this.sentSoFar;
+
             /* Send our reply. */
             await this.SendReply(retval, result);
             
             return true;
         }
-        
-        /* Increment sent count. */
-        this.sentSoFar += retval;
 
         /* If progress updates are enabled, check if we need to send one. */
         if (this.useSendProgress)
