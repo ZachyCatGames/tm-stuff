@@ -66,32 +66,18 @@ public class ProxyService : ServiceBase
             }
             
             try {
-                int recvd = 0;
-                while (recvd < Packets.Packet.HeaderSize)
-                {
-                    int c = await connection.ReceiveAsync(new ArraySegment<byte>(pkt.GetBuffer(), recvd, Packets.Packet.HeaderSize + recvd), cancelSrc.Token);
-                    if (c == 0)
-                    {
-                        return;
-                    }
-                    recvd += c;
-                }
-  
+                int recvd = await connection.ReceiveAsync(pkt.GetHeaderBuffer());
+                if (recvd == 0)
+                    return;
+
                 pkt.Reset();
                 pkt.ParseHeader();
                 Console.WriteLine("recv pkt size {0}, {1}", pkt.dataSize, new ArraySegment<byte>(pkt.GetBuffer(), Packets.Packet.HeaderSize, pkt.dataSize).Count);
-                
-                recvd = 0;
-                while (recvd < pkt.dataSize)
-                {
-                    int c = await connection.ReceiveAsync(new ArraySegment<byte>(pkt.GetBuffer(), Packets.Packet.HeaderSize + recvd, pkt.dataSize - recvd), cancelSrc.Token);
-                    if (c == 0)
-                    {
-                        return;
-                    }
-                    recvd += c;
-                    Console.WriteLine("recvd {0} {1}", recvd, c);
-                }
+                pkt.AdvancePosition(pkt.dataSize); // sigh
+
+                recvd = await connection.ReceiveAsync(pkt.GetDataBuffer(pkt.dataSize));
+                if (recvd == 0)
+                    return;
             }
             catch(OperationCanceledException)
             {
