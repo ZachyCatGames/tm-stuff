@@ -37,11 +37,25 @@ public class SocketServerManager : IDisposable
 
     public void Dispose()
     {
-        /* Interrupt the work thread. */
-        this.InterruptWorker();
+        
+        lock (this.socketsLock)
+        {
+            /* Set the done flag. */
+            this.threadDone =true;
+
+            /* Interrupt the work thread. */
+            this.InterruptWorkerUnsafe();
+        }
         
         /* Wait for the thread to finish. */
         this.workThread.Join();
+
+        /* Destroy every socket. */
+        foreach (var sock in this.sockets)
+        {
+            sock.Dispose();
+            sock.DisposeImpl();
+        }
     }
 
     public void RegisterSocketsProcessedCallback(OnSocketsProcessed c)
@@ -102,7 +116,7 @@ public class SocketServerManager : IDisposable
             var readList  = new List<Socket>();
             var writeList = new List<Socket>();
             var errorList = new List<Socket>();
-            using (var l = this.socketsLock.EnterScope())
+            lock(this.socketsLock)
             {
                 foreach (var socket in this.sockets)
                 {
@@ -157,7 +171,7 @@ public class SocketServerManager : IDisposable
             {
                 if (!this.socketMap.TryGetValue(sock, out var sockBase))
                     continue;
-                sockBase.OnWriteRead();
+                sockBase.OnWriteReady();
             }
             
             /* Invoke callbacks. */

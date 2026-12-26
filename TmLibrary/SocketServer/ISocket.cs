@@ -11,7 +11,7 @@ public interface ISocket : IDisposable
     public bool CheckError { get; }
 
     public void OnReadReady();
-    public void OnWriteRead();
+    public void OnWriteReady();
 
     /*
      * Dispose should call UnregisterSocket on the manager to queue the socket for deletion.
