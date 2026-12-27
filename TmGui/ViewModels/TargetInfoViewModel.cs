@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TmGui.Views;
 
 public partial class TargetInfoViewModel : ViewModelBase, IDisposable
 {
@@ -257,6 +258,18 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
             this.remoteVideoActive = false;
             this.remoteVideoAddress = null;
         }
+    }
+
+    RetryDialogueWindow? _win;
+    [RelayCommand]
+    private async Task Test()
+    {
+        _win = new RetryDialogueWindow()
+        {
+            DataContext = new RetryDialogueViewModel("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"))
+        };
+
+        _win.Show();
     }
 
     private async Task OnConnectedAsync(TargetInfo info)

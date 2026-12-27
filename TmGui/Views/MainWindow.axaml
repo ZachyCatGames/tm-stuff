@@ -35,6 +35,7 @@
                     <MenuItem Header="Shutdown" Command="{Binding TargetList.SelectedTarget.ShutdownCommand}"/>
                     <MenuItem Header="LoadApplication" Command="{Binding TargetList.SelectedTarget.LaunchApplicationCommand}"/>
                     <MenuItem Header="Toggle Remote Video" Command="{Binding TargetList.SelectedTarget.ToggleRemoteVideoCommand}"/>
+                    <MenuItem Header="Test" Command="{Binding TargetList.SelectedTarget.TestCommand}"/>
                 </ContextMenu>
             </ListBox.ContextMenu>
         </TableView>
