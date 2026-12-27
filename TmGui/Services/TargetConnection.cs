@@ -49,8 +49,8 @@ public class TargetConnection : IDisposable, ICommandShell
     public delegate void HtcsPortAddedFunc(HtcsEndPoint ep);
     public delegate void HtcsPortRemovedFunc(HtcsEndPoint ep);
 
-    public event HtcsPortAddedFunc? HtcsPortAddedEvent;
-    public event HtcsPortRemovedFunc HtcsPortRemovedEvent;
+    private event HtcsPortAddedFunc? HtcsPortAddedEvent;
+    private event HtcsPortRemovedFunc HtcsPortRemovedEvent;
 
     public bool IsMissingRequiredShell => this.Shell is null && !this.requireShell; 
 
@@ -73,6 +73,21 @@ public class TargetConnection : IDisposable, ICommandShell
     {
         this.Info = info;
     }
+
+    public void RegisterPortAddedHandler(HtcsPortAddedFunc f)
+    {
+        /* Send notifications for all current ports. */
+        foreach (var port in this.htcsPorts)
+            f(port);
+
+        /* Register the handler. */
+        this.HtcsPortAddedEvent += f;
+    }
+
+    public void UnregisterPortAddedHandler(HtcsPortAddedFunc f) => this.HtcsPortAddedEvent -= f;
+
+    public void RegisterPortRemovedHandler(HtcsPortRemovedFunc f) => this.HtcsPortRemovedEvent += f;
+    public void UnregisterPortRemovedHandler(HtcsPortRemovedFunc f) => this.HtcsPortRemovedEvent -= f;
 
     private void StartTimeoutTask()
     {
@@ -263,7 +278,7 @@ public class TargetConnection : IDisposable, ICommandShell
             PortEvent reply;
             try
             {
-                (res, reply) = await this.implContext!.GetPortEventAsync(this.htcsMonitorCts.Token);
+                (res, reply) = await this.implContext!.GetPortEventAsync(this.htcsMonitorCts!.Token);
             }
             catch (OperationCanceledException)
             {
