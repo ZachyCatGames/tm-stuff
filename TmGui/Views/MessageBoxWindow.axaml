@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TmGui.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        x:Class="TmGui.Views.MessageBoxWindow"
+        x:DataType="vm:MessageBoxViewModel"
+        Icon="/Assets/avalonia-logo.ico"
+        Title="TmGui"
+        MinWidth="400"
+        MinHeight="200"
+        SizeToContent="WidthAndHeight">
+
+    <Design.DataContext>
+        <vm:MessageBoxViewModel />
+    </Design.DataContext>
+
+    <Grid RowDefinitions="*,Auto" ColumnDefinitions="*">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Message}" />
+        <Grid Grid.Row="1"
+              Grid.Column="0"
+              RowDefinitions="Auto"
+              ColumnDefinitions="*"
+              HorizontalAlignment="Center"
+              ColumnSpacing="20">
+            <Button Grid.Row="0" Grid.Column="0" Command="{Binding CloseCommand}">
+                Close
+            </Button>
+        </Grid>
+    </Grid>
+
+</Window>
