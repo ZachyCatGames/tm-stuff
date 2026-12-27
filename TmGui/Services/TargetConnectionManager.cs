@@ -57,7 +57,15 @@ public class TargetConnectionManager : IDisposable
         this.connections.ForEach(x => x.Dispose());
     }
 
-    public static async Task<TargetConnectionManager> Create(ITargetManager impl)
+    public static TargetConnectionManager Create(ITargetManager impl)
+    {
+        /* Create a user context. */
+        var ctx = impl.InitializeUserContext(ManagerContextFlags.TargetDiscover | ManagerContextFlags.TargetEvent);
+    
+        return new TargetConnectionManager(impl, ctx);
+    }
+
+    public static async Task<TargetConnectionManager> CreateAsync(ITargetManager impl)
     {
         /* Create a user context. */
         var ctx = await impl.InitializeUserContextAsync(ManagerContextFlags.TargetDiscover | ManagerContextFlags.TargetEvent);
