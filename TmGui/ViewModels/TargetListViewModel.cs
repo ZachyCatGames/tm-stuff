@@ -14,10 +14,7 @@ using CommunityToolkit.Mvvm.Input;
 
 public partial class TargetListViewModel : ViewModelBase, IDisposable
 {
-    private ITargetManager managerProxy;
-    private ITargetManager.IUserContext managerCtx;
-    
-    private ConnectionList connList;
+    private TargetConnectionManager manager;
 
     private IMessageBoxFactory msgFactory;
 
@@ -29,9 +26,6 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
     
     [ObservableProperty]
     public partial TargetResult LastRefreshResult { get; private set; }
-    
-    [ObservableProperty]
-    public partial TargetResult ConnectResult { get; private set; }
 
     [ObservableProperty]
     public partial bool IsRefreshing { get; private set; }
@@ -43,112 +37,71 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
     public partial bool IsDisconnecting { get; private set; }
 
 
-    public TargetListViewModel(ITargetManager proxy, IMessageBoxFactory msgFactory)
+    public TargetListViewModel(TargetConnectionManager proxy, IMessageBoxFactory msgFactory)
     {
         /* Init values. */
-        managerProxy      = proxy;
+        manager           = proxy;
         Targets           = new();
         LastRefreshResult = TargetResult.Success;
         IsRefreshing      = false;
-        connList          = ConnectionList.Get();
         this.msgFactory = msgFactory;
-        
-        /* Start update loop. */
-        _ = StartUpdateLoops();
+
+        /* Register event handlers. */
+        this.manager.TargetUpdateEvent += this.TargetEventHandler;
+        this.manager.TargetDiscoveredEvent += this.TargetDiscoveredEventHandler;
     }
 
     public void Dispose()
     {
         foreach (var target in this.Targets)
             target.Dispose();
-        this.managerCtx.Dispose();
     }
 
-    private async Task StartUpdateLoops()
+    private void TargetEventHandler(TargetConnection conn, TargetEventType type, TargetInfo info)
     {
-        /* Create a manager context. */
-        managerCtx = await managerProxy.InitializeUserContextAsync(ManagerContextFlags.TargetEvent | ManagerContextFlags.TargetDiscover);
+        Debug.WriteLine("sn={0}, status={1}", info.SerialNumber, info.Status);
 
-        _ = TargetEventLoop();
-        _ = DiscoverLoop();
-    }
-
-    private async Task TargetEventLoop()
-    {
-        while (true)
+        /* Check if we already have it. */
+        if (targetMap.ContainsKey(info.SerialNumber))
         {
-            /* Wait for an update... */
-            var ev = await managerCtx.GetTargetUpdateAsync();
+            var targ = targetMap[info.SerialNumber];
             
-            Debug.WriteLine("sn={0}, status={1}", ev.Info.SerialNumber, ev.Info.Status);
-            
-            /* Check if we already have it. */
-            if (targetMap.ContainsKey(ev.Info.SerialNumber))
-            {
-                var targ = targetMap[ev.Info.SerialNumber];
-                
-                /* Update the preexisting target. */
-                targ.OnTargetEvent(ev.EventType, ev.Info);
-            }
-            else
-            {
-                /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel(this.managerProxy, this.msgFactory);
-                await targ.OnTargetEvent(ev.EventType, ev.Info);
-                Targets.Add(targ);
-                targetMap.Add(ev.Info.SerialNumber, targ);
-            }
+            /* Update the preexisting target. */
+            targ.OnTargetEvent(type, info);
+        }
+        else
+        {
+            /* Otherwise, create a new target entry. */
+            var targ = new TargetInfoViewModel(conn, this.msgFactory);
+            targ.OnTargetEvent(type, info);
+            Targets.Add(targ);
+            targetMap.Add(info.SerialNumber, targ);
         }
     }
 
-    private async Task DiscoverLoop()
+    private void TargetDiscoveredEventHandler(TargetInfo info)
     {
-        while (true)
+        /* Check if we already have it. */
+        if (!targetMap.ContainsKey(info.SerialNumber))
         {
-            /* Wait for an update... */
-            var ev = await managerCtx.DiscoverTargetAsync();
-            
-            /* Check if we already have it. */
-            if (targetMap.ContainsKey(ev.Info.SerialNumber))
-            {
-                /* Update the preexisting target. */
-                var targ = targetMap[ev.Info.SerialNumber];
-                //targ.OnTargetEvent()
-            }
-            else
-            {
-                /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel(this.managerProxy, this.msgFactory);
-                await targ.OnTargetEvent(TargetEventType.Disconnected, ev.Info);
-                Targets.Add(targ);
-                targetMap.Add(ev.Info.SerialNumber, targ);
-            }
+            /* Otherwise, create a new target entry. */
+            var targ = new TargetInfoViewModel(this.managerProxy, this.msgFactory); // TODO
+            targ.OnTargetEvent(TargetEventType.Disconnected, info);
+            Targets.Add(targ);
+            targetMap.Add(info.SerialNumber, targ);
         }
     }
 
     private async Task ConnectImpl(TargetInfoViewModel target)
     {
-        /* Set connecting flag. */
-        IsConnecting = true;
-        
         /* Ask the target to connect. */
-        await target.ConnectAsync();
-
-        /* We're done connecting, indicate so. */
-        ConnectResult = target.ConnectResult;
-        IsConnecting = false;
+        await manager.ConnectToTarget(target.SerialNumber, true);
     }
 
     private async Task DisconnectImpl(TargetInfoViewModel target)
     {
-        /* Set disconnecting flag. */
-        IsDisconnecting = true;
-        
         /* Ask the target to disconnect. */
-        await target.DisconnectAsync();
-        
-        /* We're done disconnecting, indicate so. */
-        IsDisconnecting = false;
+        await manager.DisconnectTarget(target.SerialNumber);
     }
     
     [RelayCommand]
@@ -158,12 +111,8 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
 
         /* Connect or disconnect depending on the target's status. */
         if (sel.IsConnected)
-        {
             await DisconnectImpl(sel);
-        }
         else
-        {
             await ConnectImpl(sel);
-        }
     }
 }
