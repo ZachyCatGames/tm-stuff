@@ -37,7 +37,6 @@ public class SocketServerManager : IDisposable
 
     public void Dispose()
     {
-        
         lock (this.socketsLock)
         {
             /* Set the done flag. */

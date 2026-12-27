@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Runtime.Serialization;
 using TmLibrary.nn.cs;
+using TmLibrary.SocketServer;
 
 namespace TmLibrary;
 
@@ -24,7 +26,7 @@ public class ShellClientManager : IDisposable
         public byte[] buffer;
     }
     
-    private class TargetState : IDisposable
+    private class TargetState : ISocket
     {
         private struct CommandInfo
         {
@@ -70,6 +72,8 @@ public class ShellClientManager : IDisposable
             }
         }
         
+        private ShellClientManager parent;
+
         public Socket Socket { get; init; }
 
         private CommandTask? currentSendTask;
@@ -96,11 +100,13 @@ public class ShellClientManager : IDisposable
         public bool HasActiveSendTask => this.currentSendTask != null;
         public bool HasActiveReceiveTask => this.currentReceiveTask != null;
 
-        public bool IsReadyForSend => this.HasActiveSendTask;
-        public bool IsReadyForReceive => this.HasActiveReceiveTask || this.receiveReadyTasks.Count > 0;
+        public bool CanWrite => this.HasActiveSendTask;
+        public bool CanRead => this.HasActiveReceiveTask || this.receiveReadyTasks.Count > 0;
+        public bool CheckError => true;
 
-        public TargetState(Socket socket)
+        public TargetState(ShellClientManager parent, Socket socket)
         {
+            this.parent = parent;
             this.Socket = socket;
         }
 
@@ -128,9 +134,10 @@ public class ShellClientManager : IDisposable
             this.ClearSendPointers(MemoryUtils.AsByteSpan(ref this.currentSendTask.cmd.header).ToArray());
         }
 
-        public void Dispose()
+        public void Dispose() {}
+
+        public void DisposeImpl()
         {
-            this.Socket.Close();
             this.Socket.Dispose();
 
             foreach (var task in this.sendQueue)
@@ -273,6 +280,9 @@ public class ShellClientManager : IDisposable
                         this.UpdateCurrentSendTask(this.sendQueue.Dequeue());
                     else
                         this.currentSendTask = null;
+
+                    /* Wake the manager. */
+                    this.parent.manager.InterruptWorker();
                     
                     Debug.WriteLine("[ShellMgr] Sent command body");
                 }
@@ -280,176 +290,53 @@ public class ShellClientManager : IDisposable
         }
     }
     
-    private Thread? shellThread;
-    
-    private readonly List<TargetState> targets = new();
-    
-    private readonly Dictionary<Socket, TargetState> targetsMap = new();
-
-    private readonly Lock targetsLock = new();
-    private readonly Lock threadLock  = new();
-
-    private bool done = true;
-
-    public ShellClientManager()
-    {
-    }
+    private SocketServerManager manager = new();
 
     public void Dispose()
     {
-        this.EndWorkerUnsafe();
+        this.manager.Dispose();
     }
 
-    public object? RegisterClient(IPEndPoint address)
+    public async Task<object> RegisterClientAsync(IPEndPoint address, CancellationToken ct)
     {
-        using var s = targetsLock.EnterScope();
-        
         /* Try to connect. */
-        Socket socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        socket.Connect(address);
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await socket.ConnectAsync(address, ct);
         socket.Blocking = false;
-        
-        
-        TargetState target = new(socket);
+
+        var target = new TargetState(this, socket);
         
         /* Register the target. */
-        this.targets.Add(target);
-        this.targetsMap[socket] = target;
-        
-        /* Start the worker thread if needed. */
-        using (var t = threadLock.EnterScope())
-        {
-            if (this.done)
-                this.StartWorkerUnsafe();
-        }
+        this.manager.RegisterSocket(target);
 
-        return socket;
+        return target;
     }
 
     public void UnregisterClient(object targetId)
     {
-        using var t = threadLock.EnterScope();
-        
-        using (var s = this.targetsLock.EnterScope())
-        {
-            /* Find the target. */
-            if (targetId is not Socket socket)
-                return;
-            if (!this.targetsMap.TryGetValue(socket, out var target))
-                return;
-        
-            /* Remove it from both lists. */
-            this.targets.Remove(target);
-            this.targetsMap.Remove(socket);
-        
-            /* Dispose/destroy it. */
-            target.Dispose();
-        }
-        
-        /* Stop the worker if no more clients are registered. */
-        if (this.targets.Count == 0 && !this.done)
-            this.EndWorkerUnsafe();
+        /* Ensure this is a socket. */
+        if (targetId is not TargetState)
+            return;
+    
+        /* Queue it for destruction. */
+        this.manager.UnregisterSocket((ISocket)targetId);
+
+        /* Flush the destruction. */
+        this.manager.InterruptWorker();
     }
     
     public async Task<ReplyInfo?> DoCommandAsync(object targetId, CommandType cmdType, byte[] buffer)
     {
-        Task<ReplyInfo?> tcs;
-        using (var s = targetsLock.EnterScope())
-        {
-            if (targetId is not Socket socket)
-                return null;
-            if (!this.targetsMap.TryGetValue(socket, out var target))
-                return null;
-            
-            tcs = target.AddTask(cmdType, buffer);
-        }
+        /* Ensure this is a socket. */
+        if (targetId is not TargetState)
+            return null;
 
-        return await tcs;
-    }
+        /* Add/Start the task. */
+        var task = ((TargetState)targetId).AddTask(cmdType, buffer);
 
-    private void StartWorkerUnsafe()
-    {
-        this.EndWorkerUnsafe();
-        this.done = false;
-        this.shellThread = new(ShellWorker);
-        this.shellThread.Start();
-    }
+        /* Wake the manager. */
+        this.manager.InterruptWorker();
 
-    private void EndWorkerUnsafe()
-    {
-        this.done = true;
-        if (this.shellThread != null)
-        {
-            this.shellThread.Join();
-            this.shellThread = null;
-        }
-    }
-    
-    private void ShellWorker()
-    {
-        while (true)
-        {
-            /* Setup socket lists. */
-            var readList  = new List<Socket>();
-            var writeList = new List<Socket>();
-            var errorList = new List<Socket>();
-            using (var s = targetsLock.EnterScope())
-            {
-                foreach (var target in targets)
-                {
-                    if (target.IsReadyForSend)
-                        writeList.Add(target.Socket);
-                    else if (target.IsReadyForReceive)
-                        readList.Add(target.Socket);
-                    errorList.Add(target.Socket);
-                }
-                
-                /* Check if we're done. */
-                if (this.done || errorList.Count == 0)
-                {
-                    this.done = true;
-                    return;
-                }
-
-            }
-            
-            /* Wait for a socket to be ready. */
-            Socket.Select(readList, writeList, errorList, 10);
-
-            using (var s = targetsLock.EnterScope())
-            {
-                /* Check if we're done (again). */
-                if (this.done)
-                    return;
-                
-                /* Process reads. */
-                foreach (var sock in readList)
-                {
-                    if (!targetsMap.TryGetValue(sock, out var target))
-                        continue;
-                    
-                    target.OnReadReady();
-                }
-
-                /* Process writes. */
-                foreach (var sock in writeList)
-                {
-                    if (!targetsMap.TryGetValue(sock, out var target))
-                        continue;
-                    
-                    target.OnWriteReady();
-                }
-
-                /* Process errors. */
-                foreach (var sock in errorList)
-                {
-                    /* Cancel any tasks. */
-                    if (!targetsMap.TryGetValue(sock, out var target))
-                        continue;
-                    
-                    /* TODO: do that ^ */
-                }
-            }
-        }
+        return await task;
     }
 }

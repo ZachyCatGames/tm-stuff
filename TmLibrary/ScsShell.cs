@@ -12,9 +12,19 @@ public class ScsShell : ICommandShell
 {
     private ShellClient shellClient;
 
-    public ScsShell(IPEndPoint endPoint)
+    private ScsShell(ShellClient client)
     {
-        this.shellClient = new ShellClient(endPoint);
+        this.shellClient = client;
+    }
+
+    public static async Task<ScsShell> Create(IPEndPoint address, CancellationToken ct)
+    {
+        return new ScsShell(await ShellClient.Create(address, ct));
+    }
+
+    public static async Task<ScsShell> Create(IPEndPoint address, int timeoutMs)
+    {
+        return new ScsShell(await ShellClient.Create(address, timeoutMs));
     }
 
     public void Dispose()
