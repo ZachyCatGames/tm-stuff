@@ -19,6 +19,8 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
     
     private ConnectionList connList;
 
+    private IRetryDialogueCreator retryCreator;
+
     public ObservableCollection<TargetInfoViewModel> Targets { get; private set; } = new();
     private Dictionary<string, TargetInfoViewModel> targetMap = new();
     
@@ -41,7 +43,7 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
     public partial bool IsDisconnecting { get; private set; }
 
 
-    public TargetListViewModel(ITargetManager proxy)
+    public TargetListViewModel(ITargetManager proxy, IRetryDialogueCreator retryCreator)
     {
         /* Init values. */
         managerProxy      = proxy;
@@ -49,6 +51,7 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
         LastRefreshResult = TargetResult.Success;
         IsRefreshing      = false;
         connList          = ConnectionList.Get();
+        this.retryCreator = retryCreator;
         
         /* Start update loop. */
         _ = StartUpdateLoops();
@@ -90,7 +93,7 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
             else
             {
                 /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel(this.managerProxy);
+                var targ = new TargetInfoViewModel(this.managerProxy, this.retryCreator);
                 await targ.OnTargetEvent(ev.EventType, ev.Info);
                 Targets.Add(targ);
                 targetMap.Add(ev.Info.SerialNumber, targ);
@@ -115,7 +118,7 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
             else
             {
                 /* Otherwise, create a new target entry. */
-                var targ = new TargetInfoViewModel(this.managerProxy);
+                var targ = new TargetInfoViewModel(this.managerProxy, this.retryCreator);
                 await targ.OnTargetEvent(TargetEventType.Disconnected, ev.Info);
                 Targets.Add(targ);
                 targetMap.Add(ev.Info.SerialNumber, targ);

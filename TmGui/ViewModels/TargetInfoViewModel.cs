@@ -73,10 +73,13 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     private bool remoteVideoActive = false;
     private IPEndPoint? remoteVideoAddress = null;
 
-    public TargetInfoViewModel(ITargetManager manager)
+    private readonly IRetryDialogueCreator retryCreator;
+
+    public TargetInfoViewModel(ITargetManager manager, IRetryDialogueCreator retryCreator)
     {
         this.Status  = TargetStatus.Invalid;
         this.manager = manager;
+        this.retryCreator = retryCreator;
 
     }
 
@@ -260,15 +263,11 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         }
     }
 
-    RetryDialogueWindow? _win;
+    IRetryDialogue? _win;
     [RelayCommand]
     private async Task Test()
     {
-        _win = new RetryDialogueWindow()
-        {
-            DataContext = new RetryDialogueViewModel("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"))
-        };
-
+        _win = this.retryCreator.Create("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"));
         _win.Show();
     }
 
