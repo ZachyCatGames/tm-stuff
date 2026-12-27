@@ -129,7 +129,7 @@ public class TargetConnectionManager : IDisposable
         {
             SerialNumber   = conn.Info.SerialNumber,
             Address        = conn.Info.Address,
-            Status         = TargetStatus.Connected,
+            Status         = TargetStatus.Disconnected,
             ConnectionType = conn.Info.ConnectionType,
             BcidVersion    = conn.Info.BcidVersion
         };
