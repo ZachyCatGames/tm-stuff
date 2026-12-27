@@ -3,10 +3,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Dataflow;
+using Avalonia.Automation.Peers;
 using Avalonia.Metadata;
 using Microsoft.VisualBasic;
 using TmGui.Htcs;
@@ -16,17 +18,18 @@ namespace TmGui.Services;
 
 public class TargetConnection : IDisposable
 {
+    public delegate void OnTimeoutElapsed(TargetConnection conn);
+
     private const int ConnectTimeoutMs = 20 * 1000;
 
     private readonly TargetConnectionManager manager;
     private readonly ITarget targetImpl;
-    private readonly ITarget.IUserContext implContext;
+    private ITarget.IUserContext? implContext = null;
 
-    private readonly Action onTimeoutAction;
-    private readonly Action onConnectDoneAction;
+    private readonly OnTimeoutElapsed onTimeoutAction;
 
-    private readonly Task connectTimeoutTask;
-    private readonly CancellationTokenSource connectTimeoutCts = new();
+    private Task? connectTimeoutTask = null;
+    private CancellationTokenSource? connectTimeoutCts = null;
 
     private Task? htcsMonitorTask = null;
     private readonly List<HtcsEndPoint> htcsPorts = new();
@@ -34,8 +37,8 @@ public class TargetConnection : IDisposable
 
     private readonly bool requireShell;
     private bool deferShell;
-
     private Task? shellInitTask = null;
+    private CancellationTokenSource? shellInitCts = null;
 
     public TargetInfo Info { get; private set; }
 
@@ -51,17 +54,20 @@ public class TargetConnection : IDisposable
     public event HtcsPortAddedFunc? HtcsPortAddedEvent;
     public event HtcsPortRemovedFunc HtcsPortRemovedEvent;
 
-    public bool IsMissingRequiredShell => this.Shell == null && !this.requireShell; 
+    public bool IsMissingRequiredShell => this.Shell is null && !this.requireShell; 
 
-    public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell)
+    public bool CanSendCommands => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
+
+    public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell, OnTimeoutElapsed onTimeoutAction)
     {
         this.manager = mgr;
         this.targetImpl = targetImpl;
         this.requireShell = requireShell;
         this.Info = info;
+        this.onTimeoutAction = onTimeoutAction;
 
         /* Start the timeout task. */
-        this.connectTimeoutTask = this.ConnectTimeoutWorker();
+        this.StartTimeoutTask();
     }
 
     public void UpdateInfo(TargetInfo info)
@@ -82,35 +88,126 @@ public class TargetConnection : IDisposable
         }
 
         /* Notify parent that we hit the timeout. */
-        this.onTimeoutAction();
+        if (this.Shell is null)
+            this.onTimeoutAction(this);
     }
 
     public void Dispose()
     {
-        
+        /* Destroy the shell if it's active. */
+        if (this.Shell is not null)
+            this.Shell.Dispose();
+
+        /* Close our user context. */
+        if (this.implContext is not null)
+            this.implContext.Dispose();
     }
 
-    private void OnHtcsPortAdded(HtcsEndPoint ev)
+    private void StartTimeoutTask()
+    {
+        this.connectTimeoutCts  = new CancellationTokenSource();
+        this.connectTimeoutTask = this.ConnectTimeoutWorker();
+    }
+
+    private async Task CancelTimeoutTask()
+    {
+        /* Cancel the timeout task. */
+        if (this.connectTimeoutTask is not null)
+        {
+            Debug.Assert(this.connectTimeoutCts is not null);
+
+            this.connectTimeoutCts.Cancel();
+
+            await this.connectTimeoutTask;
+        }
+
+    }
+
+    private async Task ConnectShell(HtcsEndPoint ep, CancellationToken ct)
+    {
+        /* Destroy current shell if we have one. */
+        if (this.Shell is not null)
+            this.Shell.Dispose();
+
+        /* Create a new shell. */
+        this.Shell = await ScsShell.Create(new IPEndPoint(new IPAddress(ep.Ip.ToByteArray()), (int)ep.Port), ct);
+    
+        this.shellInitTask = null;
+    }
+
+    private async Task OnHtcsPortAdded(HtcsEndPoint ev)
     {
         /* If a port w/ this name already exists, remove it. */
-        this.OnHtcsPortRemoved(ev);
+        await this.OnHtcsPortRemoved(ev);
 
         /* Register the new port. */
         this.htcsPortMap.Add(ev.PortName, ev);
         this.htcsPorts.Add(ev);
 
+        /* Process special ports. */
+        if (ev.PortName == CommandShellBuilderImpl.CsName)
+        {
+            /* Cancel any ongoing init attempt. */
+            if (this.shellInitTask is not null)
+            {
+                Debug.Assert(this.shellInitCts is not null);
+                this.shellInitCts.Cancel();
+
+                try
+                {
+                    await this.shellInitTask;
+                }
+                catch (Exception) {}
+            }
+
+            /* Begin connecting to the shell. */
+            this.shellInitCts  = new CancellationTokenSource(5000);
+            this.shellInitTask = this.ConnectShell(ev, this.shellInitCts.Token);
+        }
+
         /* Notify observers. */
-        this?.HtcsPortAddedEvent(ev);
+        this.HtcsPortAddedEvent?.Invoke(ev);
     }
 
-    private void OnHtcsPortRemoved(HtcsEndPoint ev)
+    private async Task OnHtcsPortRemoved(HtcsEndPoint ev)
     {
         /* Do nothing if this port doesn't exist. */
-        if (this.htcsPortMap.TryGetValue(ev.PortName, out var oldPort))
+        if (!this.htcsPortMap.TryGetValue(ev.PortName, out var oldPort))
         {
-            this.htcsPorts.Remove(oldPort);
-            this.htcsPortMap.Remove(ev.PortName);
-            this.HtcsPortRemovedEvent(ev);
+            return;
+        }
+
+        /* Unregister the port. */
+        this.htcsPorts.Remove(oldPort);
+        this.htcsPortMap.Remove(ev.PortName);
+
+        /* Notify observers. */
+        this.HtcsPortRemovedEvent(ev);
+
+        /* Process special ports. */
+        if (ev.PortName == CommandShellBuilderImpl.CsName)
+        {
+            /* Cancel any ongoing init attempt. */
+            if (this.shellInitTask is not null)
+            {
+                Debug.Assert(this.shellInitCts is not null);
+                this.shellInitCts.Cancel();
+
+                try
+                {
+                    await this.shellInitTask;
+                }
+                catch (Exception) {}
+            }
+
+            /* Destroy the shell. */
+            if (this.Shell is not null)
+            {
+                this.Shell.Dispose();
+                this.Shell = null;
+
+                /* TODO: restart the shell timeout task? */
+            }
         }
     }
 
@@ -125,21 +222,46 @@ public class TargetConnection : IDisposable
 
             /* Update our port list. */
             if (reply.Type == PortEventType.Added)
-                this.OnHtcsPortAdded(reply.Info);
+                await this.OnHtcsPortAdded(reply.Info);
             else
-                this.OnHtcsPortRemoved(reply.Info);
+                await this.OnHtcsPortRemoved(reply.Info);
         }
     }
 
-    public void OnTargetEvent(TargetEventType type, TargetInfo info)
+    public async Task OnTargetEvent(TargetEventType type, TargetInfo info)
     {
-        /* Start htcs monitor. */
-
-
-        /* Check if transitioning from a Connecting state. */
-        if (this.Info.Status == TargetStatus.Connecting)
+        /* Initialize context if needed. */
+        if (this.implContext is null && type != TargetEventType.Disconnected)
         {
+            /* Initiate the context. */
+            var (res, ctx) = await this.targetImpl.InitializeUserContextAsync(TargetContextFlags.HTCS);
+            if (res != TargetResult.Success || ctx is null)
+            {
+                return;
+            }
+
+            this.implContext = ctx;
+
+            /* Start the htcs port monitor worker. */
+            this.htcsMonitorTask = this.HtcsMonitorWorker();
+
+            /* If a shell isn't needed, we're done. */
+            if (!this.requireShell)
+                await this.CancelTimeoutTask();
             
+            /* If a shell is required but the system isn't fully awake, defer shell creation. */
+            if (this.requireShell && info.Status != TargetStatus.Connected)
+            {
+                await this.CancelTimeoutTask();
+                this.deferShell = true;
+            }
         }
+
+        /* If connected and shell session creation was deferred, restart the timeout wait. */
+        if (this.Shell is null && this.deferShell && info.Status == TargetStatus.Connected)
+            this.StartTimeoutTask();
+
+        /* Update our info. */
+        this.UpdateInfo(info);
     }
 }
