@@ -1,9 +1,7 @@
-
+using TmGui.Services;
 
 namespace TmGui.Services;
 
-public interface IRetryDialogue
+public interface IRetryDialogue : IMessageBox
 {
-    public void Show();
-    public void Close();
 }

@@ -9,6 +9,15 @@ namespace TmGui.Services;
 
 public class MessageBoxFactoryForGui : IMessageBoxFactory
 {
+    public IMessageBox CreateMessageBox(string message, Func<Task> closeAction)
+    {
+        var window = new MessageBoxWindow()
+        {
+            DataContext = new MessageBoxViewModel(message, closeAction)
+        };
+        return new MessageBoxForGui(window);
+    }
+
     public IRetryDialogue CreateRetryBox(string message, Func<Task> retryAction, Func<Task> cancelAction)
     {
         var window = new RetryDialogueWindow()
