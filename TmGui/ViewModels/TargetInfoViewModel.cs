@@ -20,9 +20,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TmGui.Views;
 
-public partial class TargetInfoViewModel : ViewModelBase, IDisposable
+public partial class TargetInfoViewModel : ViewModelBase
 {
-    private TargetConnection manager;
+    private TargetConnection? manager = null;
+    private ICommandShell? shell = null;
     
     [ObservableProperty]
     public partial string SerialNumber { get; private set; }
@@ -53,7 +54,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     
     public string ConnOptionString => Status == TargetStatus.Disconnected ? "Connect" : "Disconnect";
 
-    public bool IsShellAttached => this.Status == TargetStatus.Connected;
+    public bool IsShellAttached => this.Status == TargetStatus.Connected && this.shell is not null;
 
     private readonly Dictionary<string, HtcsEntryViewModel> htcsEntriesDict = new();
     public ObservableCollection<HtcsEntryViewModel> HtcsEntries { get; private set; } = new();
@@ -63,19 +64,13 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
 
     private readonly IMessageBoxFactory msgFactory;
 
-    public TargetInfoViewModel(TargetConnection manager, IMessageBoxFactory msgFacotry)
+    public TargetInfoViewModel(TargetInfo info, IMessageBoxFactory msgFacotry)
     {
         this.Status  = TargetStatus.Invalid;
-        this.manager = manager;
         this.msgFactory = msgFacotry;
 
-        /* Register port events. */
-        this.manager.HtcsPortAddedEvent += this.OnPortAdded;
-        this.manager.HtcsPortRemovedEvent += this.OnPortRemoved;
-    }
-
-    public void Dispose()
-    {
+        /* Initialize target info. */
+        this.Update(info);
     }
 
     public void Update(TargetInfo info)
@@ -177,18 +172,46 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         _win.Show();
     }
     
-    private void OnDisconnectedAsync()
+    private void OnConnected(TargetConnection manager)
+    {
+        /* Do nothing if the manager is already set. */
+        if (this.manager is not null)
+        {
+            Debug.Assert(this.shell is not null);
+        }
+
+        /* Setup manager/shell. */
+        this.manager = manager;
+        this.shell = manager;
+
+        /* Register port events. */
+        this.manager.HtcsPortAddedEvent += this.OnPortAdded;
+        this.manager.HtcsPortRemovedEvent += this.OnPortRemoved;
+    }
+
+    private void OnDisconnected()
     {
         Debug.WriteLine("[target] OnDisconnectedAsync start");
 
         /* Clear the port list. */
         this.htcsEntriesDict.Clear();
         this.HtcsEntries.Clear();
-        
+
+        if (this.manager is not null)
+        {
+            /* Unregister port events. */
+            this.manager.HtcsPortAddedEvent -= this.OnPortAdded;
+            this.manager.HtcsPortRemovedEvent -= this.OnPortRemoved;
+
+            /* Remove manager. */
+            this.manager = null;
+            this.shell = null;
+        }
+
         Debug.WriteLine("[target] OnDisconnectedAsync end");
     }
     
-    public void OnTargetEvent(TargetEventType type, TargetInfo info)
+    public void OnTargetEvent(TargetConnection manager, TargetEventType type, TargetInfo info)
     {
         Debug.WriteLine("[target] OnTargetEvent: {0} (current = {1})", info.Status, this.Status);
         
@@ -204,9 +227,14 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         
         switch (status)
         {
+            case TargetStatus.Connected:
+            {
+                this.OnConnected(manager);
+                break;
+            }
             case TargetStatus.Disconnected:
             {
-                this.OnDisconnectedAsync();
+                this.OnDisconnected();
                 break;
             }
             default: break;

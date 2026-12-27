@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
-public partial class TargetListViewModel : ViewModelBase, IDisposable
+public partial class TargetListViewModel : ViewModelBase
 {
     private TargetConnectionManager manager;
 
@@ -22,7 +22,7 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
     private Dictionary<string, TargetInfoViewModel> targetMap = new();
     
     [ObservableProperty]
-    public partial TargetInfoViewModel SelectedTarget { get; set; }
+    public partial TargetInfoViewModel? SelectedTarget { get; set; } = null;
     
     [ObservableProperty]
     public partial TargetResult LastRefreshResult { get; private set; }
@@ -51,12 +51,6 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
         this.manager.TargetDiscoveredEvent += this.TargetDiscoveredEventHandler;
     }
 
-    public void Dispose()
-    {
-        foreach (var target in this.Targets)
-            target.Dispose();
-    }
-
     private void TargetEventHandler(TargetConnection conn, TargetEventType type, TargetInfo info)
     {
         Debug.WriteLine("sn={0}, status={1}", info.SerialNumber, info.Status);
@@ -67,13 +61,13 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
             var targ = targetMap[info.SerialNumber];
             
             /* Update the preexisting target. */
-            targ.OnTargetEvent(type, info);
+            targ.OnTargetEvent(conn, type, info);
         }
         else
         {
             /* Otherwise, create a new target entry. */
-            var targ = new TargetInfoViewModel(conn, this.msgFactory);
-            targ.OnTargetEvent(type, info);
+            var targ = new TargetInfoViewModel(info, this.msgFactory);
+            targ.OnTargetEvent(conn, type, info);
             Targets.Add(targ);
             targetMap.Add(info.SerialNumber, targ);
         }
@@ -85,8 +79,8 @@ public partial class TargetListViewModel : ViewModelBase, IDisposable
         if (!targetMap.ContainsKey(info.SerialNumber))
         {
             /* Otherwise, create a new target entry. */
-            var targ = new TargetInfoViewModel(this.managerProxy, this.msgFactory); // TODO
-            targ.OnTargetEvent(TargetEventType.Disconnected, info);
+            Debug.Assert(info.Status == TargetStatus.Disconnected); // TODO
+            var targ = new TargetInfoViewModel(info, this.msgFactory);
             Targets.Add(targ);
             targetMap.Add(info.SerialNumber, targ);
         }

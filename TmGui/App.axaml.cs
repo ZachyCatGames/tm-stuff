@@ -7,6 +7,9 @@ using Grpc.Net.Client;
 using TmGui.Services.MessageBox;
 using TmGui.Services.Rpc;
 using TmLibrary;
+using TmGui.Services;
+using System;
+using System.Threading.Tasks;
 
 namespace TmGui;
 
@@ -14,6 +17,9 @@ public partial class App : Application
 {
     private GrpcChannel? channel = null;
     private TargetManagerProxy? managerProxy = null;
+
+    private TargetConnectionManager? connManager = null;
+
     private MainViewModel? mainViewModel = null;
     
     public override void Initialize()
@@ -31,13 +37,16 @@ public partial class App : Application
         TargetProxy.Initialize(channel);
         
         /* Setup manager proxy. */
-        managerProxy = new();
+        this.managerProxy = new TargetManagerProxy();
+
+        /* Setup connection manager. */
+        this.connManager = TargetConnectionManager.Create(this.managerProxy).Result;
         
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.Exit += this.OnExit;
 
-            this.mainViewModel = new(managerProxy, new MessageBoxFactoryForGui());
+            this.mainViewModel = new(this.connManager, new MessageBoxFactoryForGui());
             desktop.MainWindow = new MainWindow
             {
                 DataContext = this.mainViewModel,
@@ -49,10 +58,10 @@ public partial class App : Application
 
     private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
     {
-        if (this.mainViewModel != null)
+        if (this.connManager != null)
         {
-            this.mainViewModel.Dispose();
-            this.mainViewModel = null;
+            this.connManager.Dispose();
+            this.connManager = null;
         }
         ShellClient.FinalizeManager();
     }
