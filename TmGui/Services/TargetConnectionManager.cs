@@ -58,7 +58,7 @@ public class TargetConnectionManager
             SerialNumber = serial,
             Status = TargetStatus.Connecting
         };
-        var conn = new TargetConnection(this, targetImpl, new TargetInfo() { SerialNumber=serial }, requireShell);
+        var conn = new TargetConnection(this, targetImpl, new TargetInfo() { SerialNumber=serial }, requireShell, this.OnTargetConnectionTimeout);
 
         /* Register the connection. */
         this.connections.Add(conn);
@@ -74,14 +74,7 @@ public class TargetConnectionManager
         this.TargetUpdateEvent?.Invoke(TargetEventType.Connecting, tempInfo);
     }
 
-    private void OnTargetConnected(TargetInfo info)
-    {
-
-
-
-    }
-
-    private void OnTargetDisconnected(TargetInfo info)
+    private void OnTargetConnectionTimeout(TargetConnection conn)
     {
         
     }
@@ -89,13 +82,13 @@ public class TargetConnectionManager
     private void OnTargetEvent(TargetEventType type, TargetInfo info)
     {
         /* Check if we already have a connection object registered. */
-        if (!this.connectionsBySerial.TryGetValue(info.SerialNumber, out TargetConnection conn) && type != TargetEventType.Disconnected)
+        if (!this.connectionsBySerial.TryGetValue(info.SerialNumber, out var conn) && type != TargetEventType.Disconnected)
         {
             /* Create a new proxy. */
             var targetImpl = this.managerImpl.CreateTarget(info.SerialNumber);
 
             /* Create and register a new connection object. */
-            conn = new TargetConnection(this, targetImpl, info, true);
+            conn = new TargetConnection(this, targetImpl, info, true, this.OnTargetConnectionTimeout);
         }
         else if (type == TargetEventType.Disconnected)
         {
@@ -134,18 +127,6 @@ public class TargetConnectionManager
 
             /* Process the event. */
             this.OnTargetEvent(reply.EventType, reply.Info);
-            switch (reply.EventType)
-            {
-                case TargetEventType.Connected:
-                    this.OnTargetConnected(reply.Info);
-                    break;
-                case TargetEventType.Disconnected:
-                    this.OnTargetDisconnected(reply.Info);
-                    break;
-                default:
-                    this.OnTargetEvent(reply.EventType, reply.Info);
-                    break;
-            }
 
             /* Notify all observers, defer connected events. */
             this.TargetUpdateEvent?.Invoke(reply.EventType, reply.Info);
