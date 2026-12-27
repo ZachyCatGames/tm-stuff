@@ -345,7 +345,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void OnPortAdded(HtcsEndPoint info)
+    private async Task OnPortAdded(HtcsEndPoint info)
     {
         /* Drop it if we already have a port w/ this name. */
         if (this.htcsEntriesDict.ContainsKey(info.PortName))
@@ -360,7 +360,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         if (info.PortName == CommandShellBuilderImpl.CsName)
         {
             Debug.WriteLine("[target] cs connecting");
-            this.shell = new ScsShell(new IPEndPoint(new IPAddress(info.Ip.ToByteArray()), (int)info.Port));
+            this.shell = await ScsShell.Create(new IPEndPoint(new IPAddress(info.Ip.ToByteArray()), (int)info.Port), 5000);
             Debug.WriteLine("[target] cs connected");
         }
     }
@@ -402,7 +402,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
 
             if (ev.Type == PortEventType.Added)
             {
-                this.OnPortAdded(ev.Info);
+                await this.OnPortAdded(ev.Info);
             }
             else if (ev.Type == PortEventType.Removed)
             {
