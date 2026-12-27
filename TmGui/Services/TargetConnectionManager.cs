@@ -1,12 +1,13 @@
 
 
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using TmGui.Services.Rpc;
 
 namespace TmGui.Services;
 
-public class TargetConnectionManager
+public class TargetConnectionManager : IDisposable
 {
     private readonly ITargetManager managerImpl;
     private readonly ITargetManager.IUserContext implContext;
@@ -39,7 +40,12 @@ public class TargetConnectionManager
         this.targetEventTask = this.TargetEventWorker();
     }
 
-    public async Task<TargetConnectionManager> Create(ITargetManager impl)
+    public void Dispose()
+    {
+        this.connections.ForEach(x => x.Dispose());
+    }
+
+    public static async Task<TargetConnectionManager> Create(ITargetManager impl)
     {
         /* Create a user context. */
         var ctx = await impl.InitializeUserContextAsync(ManagerContextFlags.TargetDiscover | ManagerContextFlags.TargetEvent);
