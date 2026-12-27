@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Grpc.Core;
 using Grpc.Net.Client;
 
 namespace TmGui.Services.Rpc;
@@ -36,18 +39,18 @@ public class TargetManagerProxy : ITargetManager
             }
         }
 
-        public async Task<GetTargetUpdateReply> GetTargetUpdateAsync()
+        public async Task<GetTargetUpdateReply> GetTargetUpdateAsync(CancellationToken ct = default)
         {
             if (!HasTargetEvent)
                 return new GetTargetUpdateReply() { Result = TargetResult.CtxOpNotEnabled };
-            return await client.GetTargetUpdateAsync(new GetTargetUpdateRequest { ContextId = contextId });
+            return await client.GetTargetUpdateAsync(new GetTargetUpdateRequest { ContextId = contextId }, new CallOptions(cancellationToken: ct));
         }
 
-        public async Task<DiscoverTargetReply> DiscoverTargetAsync()
+        public async Task<DiscoverTargetReply> DiscoverTargetAsync(CancellationToken ct = default)
         {
             if (!HasDiscoverTarget)
                 return new DiscoverTargetReply { Result = TargetResult.CtxOpNotEnabled };
-            return await client.DiscoverTargetAsync(new DiscoverTargetRequest { ContextId = contextId });
+            return await client.DiscoverTargetAsync(new DiscoverTargetRequest { ContextId = contextId }, new CallOptions(cancellationToken: ct));
         }
 
         public async Task CloseAsync()
@@ -62,6 +65,12 @@ public class TargetManagerProxy : ITargetManager
     }
     
     public TargetManagerProxy() {}
+
+    public async Task<ITargetManager.IUserContext> InitializeUserContext(UInt64 flags)
+    {
+        var reply = client.InitializeUserContext(new InitManagerClientContextRequest { Flags = flags });
+        return new UserContext(reply.ContextId, flags);
+    }
 
     public async Task<ITargetManager.IUserContext> InitializeUserContextAsync(UInt64 flags)
     {

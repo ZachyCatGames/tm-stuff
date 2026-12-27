@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 
@@ -12,13 +13,14 @@ public interface ITargetManager
         public bool HasTargetEvent    { get; }
         public bool HasDiscoverTarget { get; }
 
-        public Task<GetTargetUpdateReply> GetTargetUpdateAsync();
+        public Task<GetTargetUpdateReply> GetTargetUpdateAsync(CancellationToken ct = default);
 
-        public Task<DiscoverTargetReply> DiscoverTargetAsync();
+        public Task<DiscoverTargetReply> DiscoverTargetAsync(CancellationToken ct = default);
 
         public Task CloseAsync();
     }
     
+    public Task<IUserContext> InitializeUserContext(UInt64 flags);
     public Task<IUserContext> InitializeUserContextAsync(UInt64 flags);
 
     public ITarget CreateTarget(string serialNum);
