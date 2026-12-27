@@ -26,14 +26,14 @@ public partial class RetryDialogueViewModel : ViewModelBase
     [RelayCommand]
     private async Task Retry()
     {
-        await this.retryAction();
+        Task _ = this.retryAction();
         await this.CloseImpl();
     }
 
     [RelayCommand]
     private async Task Cancel()
     {
-        await cancelAction();
+        Task _ = cancelAction();
         await this.CloseImpl();
     }
 

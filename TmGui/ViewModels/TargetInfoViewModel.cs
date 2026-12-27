@@ -26,6 +26,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     private ITarget.IUserContext? targetCtx;
 
     private ICommandShell? shell = null;
+    private IPEndPoint?    shellIp = null;
     
     [ObservableProperty]
     public partial string SerialNumber { get; private set; }
@@ -73,13 +74,13 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     private bool remoteVideoActive = false;
     private IPEndPoint? remoteVideoAddress = null;
 
-    private readonly IMessageBoxFactory msgFacotry;
+    private readonly IMessageBoxFactory msgFactory;
 
     public TargetInfoViewModel(ITargetManager manager, IMessageBoxFactory msgFacotry)
     {
         this.Status  = TargetStatus.Invalid;
         this.manager = manager;
-        this.msgFacotry = msgFacotry;
+        this.msgFactory = msgFacotry;
 
     }
 
@@ -137,12 +138,34 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
             return;
         }
         
-        /* Attempt to connect to the target. */
-        ITarget targ = this.manager.CreateTarget(serial);
-        var (result, info) = await targ.ConnectAsync();
-        
-        /* Update connection result. */
-        ConnectResult = result;
+        try
+        {
+            /* Attempt to connect to the target. */
+            ITarget targ = this.manager.CreateTarget(serial);
+            var (result, info) = await targ.ConnectAsync();
+
+            /* Check the result. */
+            if (result != TargetResult.Success)
+            {
+                this.msgFactory.DisplayRetryBox(
+                    string.Format("ConnectAsync Error: {0}", result),
+                    this.ConnectAsync,
+                    async () => { Console.WriteLine("[target] connect canceled"); }
+                );
+            }
+
+            /* Update connection result. */
+            ConnectResult = result;
+        }
+        catch (Exception e)
+        {
+            this.msgFactory.DisplayRetryBox(
+                string.Format("ConnectAsync Exception:\n{0}", e.Message),
+                this.ConnectAsync,
+                async () => { Console.WriteLine("[target] connect canceled"); }
+            );
+        }
+
 
         /* We're done connecting, indicate so. */
         IsConnecting = false;
@@ -159,18 +182,17 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         
         /* Signal that we're disconnecting. */
         IsDisconnecting = true;
-        
+
+        /* Get the proxy object. */
+        TargetProxy? targ = connList.GetTarget(serial);
+
         /* If this target is already disconnected, do nothing. */
-        if (!connList.IsConnected(serial))
+        if (targ is null)
         {
             Debug.WriteLine("[target] DisconnectAsync: Not connected");
             IsDisconnecting = false;
             return;
         }
-        
-        /* Get the proxy object. */
-        TargetProxy? targ = connList.GetTarget(serial);
-        Debug.Assert(targ != null);
     
         /* Actually disconnect. */
         await targ.DisconnectAsync();
@@ -267,8 +289,58 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task Test()
     {
-        _win = this.msgFacotry.CreateRetryBox("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"));
+        _win = this.msgFactory.CreateRetryBox("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"));
         _win.Show();
+    }
+
+    private async Task CreateUserContext()
+    {
+        var connList = ConnectionList.Get();
+        try
+        {
+            /* Find the context. */
+            var targ = connList.GetTarget(SerialNumber);
+            if (targ is null)
+                return;
+
+            /* Construct a user context. */
+            var (res, ctx) = await targ.InitializeUserContextAsync(TargetContextFlags.HTCS);
+            if (res != TargetResult.Success)
+            {
+                Debug.WriteLine("[target] OnConnectedAsync: User context init failed {0}", res);
+                this.msgFactory.DisplayRetryBox(
+                    string.Format("CreateUserContext error: {0}", res),
+                    this.CreateUserContext,
+                    async () => {
+                        Console.WriteLine("[target] CreateUserContext canceled");
+
+                        /* Disconnect on failure. */
+                        _ = this.DisconnectAsync();
+                    }
+                );
+                return;
+            }
+
+            /* Assign the user context. */
+            this.targetCtx = ctx;
+
+            /* Start the htcs event loop. */
+            this.htcsLoopCts  = new();
+            this.htcsLoopTask = this.HtcsEventLoop();
+        }
+        catch (Exception e)
+        {
+            this.msgFactory.DisplayRetryBox(
+                string.Format("CreateUserContext exception:\n{0}", e.Message),
+                this.CreateUserContext,
+                async () => {
+                    Console.WriteLine("[target] CreateUserContext canceled");
+
+                    /* Disconnect on failure. */
+                    _ = this.DisconnectAsync();
+                }
+            );
+        }
     }
 
     private async Task OnConnectedAsync(TargetInfo info)
@@ -282,20 +354,7 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         TargetProxy targ = new(serial);
         connList.Register(serial, targ);
         
-        /* Construct a user context. */
-        var (res, ctx) = await targ.InitializeUserContextAsync(TargetContextFlags.HTCS);
-        if (res != TargetResult.Success)
-        {
-            Debug.WriteLine("[target] OnConnectedAsync: User context init failed {0}", res);
-            return;
-        }
 
-        /* Assign the user context. */
-        this.targetCtx = ctx;
-
-        /* Start the htcs event loop. */
-        this.htcsLoopCts  = new();
-        this.htcsLoopTask = this.HtcsEventLoop();
         
         Debug.WriteLine("[target] OnConnectedAsync end");
     }
@@ -357,6 +416,23 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private async Task ConnectShellAsync()
+    {
+        try
+        {
+            this.shell = await ScsShell.Create(this.shellIp, 5000);
+        }
+        catch (Exception e)
+        {
+            var retryWin = this.msgFactory.DisplayRetryBox(
+                string.Format("ConnectShellAsync failed:\n{0}", e.Message),
+                this.ConnectShellAsync,
+                async() => { Console.WriteLine("[target] canceled connecting to cs"); });
+        }
+
+        Debug.WriteLine("[target] cs connected");
+    }
+
     private async Task OnPortAdded(HtcsEndPoint info)
     {
         /* Drop it if we already have a port w/ this name. */
@@ -372,8 +448,9 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
         if (info.PortName == CommandShellBuilderImpl.CsName)
         {
             Debug.WriteLine("[target] cs connecting");
-            this.shell = await ScsShell.Create(new IPEndPoint(new IPAddress(info.Ip.ToByteArray()), (int)info.Port), 5000);
-            Debug.WriteLine("[target] cs connected");
+            this.shellIp = new IPEndPoint(new IPAddress(info.Ip.ToByteArray()), (int)info.Port);
+            Task _ = this.ConnectShellAsync();
+
         }
     }
 

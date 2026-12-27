@@ -25,7 +25,7 @@ public partial class MessageBoxViewModel : ViewModelBase
     [RelayCommand]
     private async Task Close()
     {
-        await this.closeAction();
+        Task _ = this.closeAction();
         await this.CloseWindowInteraction.HandleAsync(0);
     }
 }
