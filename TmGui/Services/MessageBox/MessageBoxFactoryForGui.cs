@@ -5,7 +5,7 @@ using TmGui.Services;
 using TmGui.ViewModels;
 using TmGui.Views;
 
-namespace TmGui.Services;
+namespace TmGui.Services.MessageBox;
 
 public class MessageBoxFactoryForGui : IMessageBoxFactory
 {

@@ -2,7 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Google.Protobuf;
 
-namespace TmGui.Services;
+namespace TmGui.Services.MessageBox;
 
 public interface IMessageBoxFactory
 {

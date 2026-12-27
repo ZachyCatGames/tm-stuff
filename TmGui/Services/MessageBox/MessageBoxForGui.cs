@@ -1,6 +1,6 @@
 using TmGui.Views;
 
-namespace TmGui.Services;
+namespace TmGui.Services.MessageBox;
 
 public class MessageBoxForGui : IRetryDialogue
 {
