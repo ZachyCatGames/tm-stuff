@@ -20,7 +20,7 @@ public interface ITargetManager
         public Task CloseAsync();
     }
     
-    public Task<IUserContext> InitializeUserContext(UInt64 flags);
+    public IUserContext InitializeUserContext(UInt64 flags);
     public Task<IUserContext> InitializeUserContextAsync(UInt64 flags);
 
     public ITarget CreateTarget(string serialNum);

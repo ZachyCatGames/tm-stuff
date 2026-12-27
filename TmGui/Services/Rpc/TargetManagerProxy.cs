@@ -66,7 +66,7 @@ public class TargetManagerProxy : ITargetManager
     
     public TargetManagerProxy() {}
 
-    public async Task<ITargetManager.IUserContext> InitializeUserContext(UInt64 flags)
+    public ITargetManager.IUserContext InitializeUserContext(UInt64 flags)
     {
         var reply = client.InitializeUserContext(new InitManagerClientContextRequest { Flags = flags });
         return new UserContext(reply.ContextId, flags);
