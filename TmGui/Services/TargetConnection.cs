@@ -39,6 +39,7 @@ public class TargetConnection : IDisposable, ICommandShell
     private OnShellConnected onShellConnected;
 
     public TargetInfo Info { get; private set; }
+    public TargetEventType LastEvent { get; private set; } = TargetEventType.Unknown;
 
     public ITarget? TargetProxy { get; private set; } = null;
     public ITarget.IUserContext? UserContext { get; private set; } = null;
@@ -355,6 +356,7 @@ public class TargetConnection : IDisposable, ICommandShell
 
         /* Update our info. */
         this.UpdateInfo(info);
+        this.LastEvent = type;
     }
 
     /* Command shell interface. */

@@ -23,6 +23,8 @@ public class TargetConnectionManager : IDisposable
     private readonly List<TargetConnection> connections = new();
     private readonly Dictionary<string, TargetConnection> connectionsBySerial = new();
 
+    private readonly List<TargetInfo> discoveredTargets = new();
+
     public delegate void TargetEventFunc(TargetConnection conn, TargetEventType type, TargetInfo info);
     public delegate void TargetDiscoveredEventFunc(TargetInfo info);
 
@@ -56,6 +58,26 @@ public class TargetConnectionManager : IDisposable
         /* Dispose all of our connections. */
         this.connections.ForEach(x => x.Dispose());
     }
+
+    public void RegisterTargetEventHandler(TargetEventFunc f)
+    {
+        foreach (var conn in this.connections)
+            f(conn, conn.LastEvent, conn.Info);
+
+        this.TargetUpdateEvent += f;
+    }
+
+    public void UnregisterTargetEventHandler(TargetEventFunc f) => this.TargetUpdateEvent -= f;
+
+    public void RegisterTargetDiscoveryHandler(TargetDiscoveredEventFunc f)
+    {
+        foreach (var targ in this.discoveredTargets)
+            f(targ);
+
+        this.TargetDiscoveredEvent += f;
+    }
+
+    public void UnegisterTargetDiscoveryHandler(TargetDiscoveredEventFunc f) => this.TargetDiscoveredEvent -= f;
 
     public static TargetConnectionManager Create(ITargetManager impl)
     {
@@ -234,6 +256,9 @@ public class TargetConnectionManager : IDisposable
             }
             if (reply.Result != TargetResult.Success)
                 continue;
+
+            /* Record the target. */
+            this.discoveredTargets.Add(reply.Info);
             
             /* Forward the discovery to our observers. */
             this.TargetDiscoveredEvent?.Invoke(reply.Info);

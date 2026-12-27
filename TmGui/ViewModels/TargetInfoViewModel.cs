@@ -185,8 +185,8 @@ public partial class TargetInfoViewModel : ViewModelBase
         this.shell = manager;
 
         /* Register port events. */
-        this.manager.HtcsPortAddedEvent += this.OnPortAdded;
-        this.manager.HtcsPortRemovedEvent += this.OnPortRemoved;
+        this.manager.RegisterPortAddedHandler(this.OnPortAdded);
+        this.manager.RegisterPortRemovedHandler(this.OnPortRemoved);
     }
 
     private void OnDisconnected()
@@ -200,8 +200,8 @@ public partial class TargetInfoViewModel : ViewModelBase
         if (this.manager is not null)
         {
             /* Unregister port events. */
-            this.manager.HtcsPortAddedEvent -= this.OnPortAdded;
-            this.manager.HtcsPortRemovedEvent -= this.OnPortRemoved;
+            this.manager.UnregisterPortAddedHandler(this.OnPortAdded);
+            this.manager.UnregisterPortRemovedHandler(this.OnPortRemoved);
 
             /* Remove manager. */
             this.manager = null;
