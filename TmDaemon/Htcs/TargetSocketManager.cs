@@ -61,11 +61,14 @@ public class TargetSocketManager : IDisposable
 
     public void Dispose()
     {
-        /* Close every socket. */
-        this.targetSockets.ForEach(x => x.socket.Dispose());
-        
-        /* Force disposals to take effect. */
-        this.hostSocketManager.Flush();
+        lock (this.socketsLock)
+        {
+            /* Close every socket. */
+            this.targetSockets.ForEach(x => x.socket.Dispose());
+            
+            /* Force disposals to take effect. */
+            this.hostSocketManager.Flush();
+        }
     }
     
     private bool DoesPortNameExist(string portName) => this.FindPortByName(portName) != null;
@@ -99,15 +102,15 @@ public class TargetSocketManager : IDisposable
     
     public async Task UnregisterEventCallbackAsync(EventRecorder<PortEvent> callback)
     {
-        using var l = socketsLock.EnterScope();
-        this.portEvObservers.Remove(callback);
+        lock(this.socketsLock)
+            this.portEvObservers.Remove(callback);
     }
 
     /* I should not be allowed to use one-liners */
     public List<HtcsEndPoint> GetPortInfos(int maxCount)
     {
-        using var l = socketsLock.EnterScope();
-        return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetLocalEndPoint());
+        lock (this.socketsLock)
+            return this.targetPorts.Slice(0, Math.Min(maxCount, targetPorts.Count)).ConvertAll((t) => t.socket.GetLocalEndPoint());
     }
 
     private SocketInfo GetSocketOrThrowUnsafe(int fd)
@@ -191,21 +194,26 @@ public class TargetSocketManager : IDisposable
 
     public void Close(int fd)
     {
-        var sock = this.GetSocketOrThrow(fd);
-        this.CloseImpl(fd, sock);
+        lock (this.socketsLock)
+        {
+            var sock = this.GetSocketOrThrowUnsafe(fd);
+            this.CloseImpl(fd, sock);
+        }
     }
 
     public void Bind(int fd, ref SockAddrHtcs addr)
     {
-        using var l = socketsLock.EnterScope();
-        
-        /* Is this name already in use? */
-        if (this.DoesPortNameExist(addr.GetPortName()))
-            throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
-        
-        /* Find the current socket. */
-        var sock = this.GetSocketOrThrow(fd).socket;
-        
+        IHostSocket sock;
+        lock (this.socketsLock)
+        {
+            /* Is this name already in use? */
+            if (this.DoesPortNameExist(addr.GetPortName()))
+                throw new HtcsException(ErrorCode.HTCS_EADDRINUSE);
+
+            /* Find the current socket. */
+            sock = this.GetSocketOrThrowUnsafe(fd).socket;
+        }
+
         /* It must not be unbound. */
         if (sock.GetSocketType() != HostSocketType.Unbound)
             throw new HtcsException(ErrorCode.HTCS_EINVAL);
@@ -214,12 +222,15 @@ public class TargetSocketManager : IDisposable
         addr.AssignPeerName(this.peerName);
         var port = this.hostSocketManager.CreatePort(ref addr);
         
-        /* Bind it to fd. */
-        var info =this.RebindFd(fd, port);
-        this.targetPorts.Add(info);
-        
-        /* Notify all listeners of the new port. */
-        this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetLocalEndPoint(), Type = PortEventType.Added }));
+        lock (this.socketsLock)
+        {
+            /* Bind it to fd. */
+            var info =this.RebindFd(fd, port);
+            this.targetPorts.Add(info);
+
+            /* Notify all listeners of the new port. */
+            this.portEvObservers.ForEach(x => x.OnNext(new PortEvent() { Info = port.GetLocalEndPoint(), Type = PortEventType.Added }));
+        }
     }
 
     public void Listen(int fd, int backlogCount)
@@ -235,7 +246,7 @@ public class TargetSocketManager : IDisposable
         /* Try to accept a session. */
         var (sessSock, sessInfo) = await socket.socket.AcceptAsync(ct);
 
-        using (var l = socketsLock.EnterScope())
+        lock (this.socketsLock)
         {
             /* Try to allocate a file descriptor. */
             int sessFd = this.fileDescriptorManager.AllocateFileDescriptor();
@@ -265,7 +276,8 @@ public class TargetSocketManager : IDisposable
         var sess = await this.hostSocketManager.CreateSession(ref addr);
         
         /* Bind it. */
-        this.RebindFd(fd, sess);
+        lock (this.socketsLock)
+            this.RebindFd(fd, sess);
     }
 
     public async ValueTask<int> RecvAsync(int fd, ArraySegment<byte> buffer, MessageFlag flags, CancellationToken ct)
@@ -297,7 +309,7 @@ public class TargetSocketManager : IDisposable
         List<IHostSocket> socks = new(fds.Count);
         foreach (var fd in fds)
         {
-            var sock = this.GetSocketOrThrow(fd);
+            var sock = this.GetSocketOrThrowUnsafe(fd);
             socks.Add(sock.socket);
         }
 
@@ -319,7 +331,7 @@ public class TargetSocketManager : IDisposable
         List<IHostSocket> readSocks;
         List<IHostSocket> writeSocks;
         List<IHostSocket> errorSocks;
-        using (var l = socketsLock.EnterScope())
+        lock (this.socketsLock)
         {
             readSocks  = this.GetSocketListFromFdList(readFds);
             writeSocks = this.GetSocketListFromFdList(writeFds);
@@ -330,7 +342,7 @@ public class TargetSocketManager : IDisposable
         int count = await this.hostSocketManager.Select(readSocks, writeSocks, errorSocks, ct);
         
         /* Update the fd lists. */
-        using (var l = socketsLock.EnterScope())
+        lock (this.socketsLock)
         {
             this.PopulateFdList(readFds, readSocks);
             this.PopulateFdList(writeFds, writeSocks);

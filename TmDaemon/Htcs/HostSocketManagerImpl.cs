@@ -113,7 +113,7 @@ public class HostSocketManagerImpl : IHostSocketManager
             this.OnReadReadyImpl();
         }
 
-        public void OnWriteRead()
+        public void OnWriteReady()
         {
             /* Add to select set if idle. */
             lock (this.selectSetsLock)
