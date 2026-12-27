@@ -27,6 +27,8 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
 
     private ICommandShell? shell = null;
     private IPEndPoint?    shellIp = null;
+
+    private TargetConnection? targetConn = null;
     
     [ObservableProperty]
     public partial string SerialNumber { get; private set; }
@@ -48,15 +50,9 @@ public partial class TargetInfoViewModel : ViewModelBase, IDisposable
     
     [ObservableProperty]
     public partial bool IsDisconnecting { get; private set; } = false;
-
-    [ObservableProperty]
-    public partial bool IsRefreshingPortList { get; private set; } = false;
     
     [ObservableProperty]
     public partial TargetResult ConnectResult { get; private set; } = TargetResult.Success;
-
-    [ObservableProperty]
-    public partial TargetResult PortRefreshResult { get; private set; } = TargetResult.Success;
     
     public bool IsShellAttached => this.shell != null;
 

@@ -31,6 +31,7 @@ enum TargetStatus {
   TargetStatus_Unplugged = 2;
   TargetStatus_Asleep = 3;
   TargetStatus_MinimalSleep = 4;
+  TargetStatus_Connecting = 5;
   
   TargetStatus_Invalid = 100;
 }
@@ -57,6 +58,7 @@ enum TargetEventType {
   TargetEventType_Asleep= 3;
   TargetEventType_MinimalSleep = 4; // idk
   //TargetEventType_Resumed = 5;
+  TargetEventType_Connecting = 6;
   
   TargetEventType_Unknown = 100;
 }
