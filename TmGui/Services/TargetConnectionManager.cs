@@ -2,8 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using TmGui.Services.Rpc;
+using TmLibrary;
 
 namespace TmGui.Services;
 
@@ -13,7 +16,9 @@ public class TargetConnectionManager : IDisposable
     private readonly ITargetManager.IUserContext implContext;
 
     private readonly Task targetDiscoveryTask;
+    private readonly CancellationTokenSource targetDiscoveryCts = new();
     private readonly Task targetEventTask;
+    private readonly CancellationTokenSource targetEventCts = new();
 
     private readonly List<TargetConnection> connections = new();
     private readonly Dictionary<string, TargetConnection> connectionsBySerial = new();
@@ -42,6 +47,13 @@ public class TargetConnectionManager : IDisposable
 
     public void Dispose()
     {
+        /* Cancel the target discovery task. */
+        this.targetDiscoveryCts.Cancel();
+
+        /* Cancel the target event task. */
+        this.targetEventCts.Cancel();
+
+        /* Dispose all of our connections. */
         this.connections.ForEach(x => x.Dispose());
     }
 
@@ -107,7 +119,8 @@ public class TargetConnectionManager : IDisposable
 
     private void OnTargetConnectionTimeout(TargetConnection conn)
     {
-        
+        Debug.WriteLine("TODO: Target timeout");
+        DebugUtil.DebugBreak();
     }
 
 
@@ -174,18 +187,37 @@ public class TargetConnectionManager : IDisposable
         {
             conn?.Dispose();
             this.connectionsBySerial.Remove(info.SerialNumber);
-            this.connections.Remove(conn);
+            this.connections.Remove(conn!);
         }
 
         /* Notify all observers, defer connected events. */
-        this.TargetUpdateEvent?.Invoke(conn, type, info);
+        this.TargetUpdateEvent?.Invoke(conn!, type, info);
     }
 
     private async Task TargetDiscoveryWorker()
     {
         while (true)
         {
-
+            /* Wait for an event. */
+            DiscoverTargetReply reply;
+            try {
+                reply = await this.implContext.DiscoverTargetAsync(this.targetDiscoveryCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+                Debug.WriteLine("TODO: TargetDiscovery exception");
+                DebugUtil.DebugBreak();
+                return;
+            }
+            if (reply.Result != TargetResult.Success)
+                continue;
+            
+            /* Forward the discovery to our observers. */
+            this.TargetDiscoveredEvent?.Invoke(reply.Info);
         }
     }
 
@@ -194,7 +226,21 @@ public class TargetConnectionManager : IDisposable
         while (true)
         {
             /* Wait for an event. */
-            var reply = await this.implContext.GetTargetUpdateAsync();
+            GetTargetUpdateReply reply;
+            try
+            {
+                reply = await this.implContext.GetTargetUpdateAsync(this.targetEventCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+                Debug.WriteLine("TODO: TargetEvent exception");
+                DebugUtil.DebugBreak();
+                return;
+            }
             if (reply.Result != TargetResult.Success)
                 continue;
 
