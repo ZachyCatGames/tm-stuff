@@ -55,7 +55,7 @@ public class Target : IDisposable
     private readonly HostEnvService         envService;
     private readonly HostDebugService       debugService;
     private readonly HostPmService          pmService;
-    private readonly ProxyService           perfService;
+    //private readonly ProxyService           perfService;
 
     private int currentContextId;
     private readonly Dictionary<int, TargetClientContext> clientContexts = new();
@@ -122,7 +122,7 @@ public class Target : IDisposable
         this.envService    = new HostEnvService(serviceManager);
         this.debugService  = new HostDebugService(serviceManager, this.taskIdAlloc);
         this.pmService     = new HostPmService(serviceManager, new TargetPmObserver(this), SupportsPmStateUpdates);
-        this.perfService   = new ProxyService(0xA148F3A6, serviceManager);
+        //this.perfService   = new ProxyService(0xA148F3A6, serviceManager);
 
         /* Register services. */
         this.serviceManager.RegisterService(this.htcsService);
@@ -131,7 +131,7 @@ public class Target : IDisposable
         this.serviceManager.RegisterService(this.envService);
         this.serviceManager.RegisterService(this.debugService);
         this.serviceManager.RegisterService(this.pmService);
-        this.serviceManager.RegisterService(this.perfService);
+        //this.serviceManager.RegisterService(this.perfService);
 
         /* Setup client context vars. */
         this.currentContextId = 0;
