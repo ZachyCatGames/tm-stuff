@@ -123,6 +123,17 @@ public class TargetConnectionManager : IDisposable
 
         /* Disconnect the target. */
         await conn.DisconnectImplAsync();
+
+        /* Notify observers of the disconnect. */
+        var newInfo = new TargetInfo()
+        {
+            SerialNumber   = conn.Info.SerialNumber,
+            Address        = conn.Info.Address,
+            Status         = TargetStatus.Connected,
+            ConnectionType = conn.Info.ConnectionType,
+            BcidVersion    = conn.Info.BcidVersion
+        };
+        this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Disconnected, newInfo);
     }
 
     private void OnTargetConnectionTimeout(TargetConnection conn)
@@ -130,7 +141,6 @@ public class TargetConnectionManager : IDisposable
         Debug.WriteLine("TODO: Target timeout");
         DebugUtil.DebugBreak();
     }
-
 
     private async Task OnTargetShellConnectionDone(TargetConnection conn)
     {
@@ -151,7 +161,7 @@ public class TargetConnectionManager : IDisposable
         }
     }
 
-    private void OnTargetEvent(TargetEventType type, TargetInfo info)
+    private async Task OnTargetEvent(TargetEventType type, TargetInfo info)
     {
         /* Check if we already have a connection object registered. */
         if (!this.connectionsBySerial.TryGetValue(info.SerialNumber, out var conn) && type != TargetEventType.Disconnected)
@@ -176,9 +186,10 @@ public class TargetConnectionManager : IDisposable
         }
 
         /* Notify the target. */
-        conn?.OnTargetEvent(type, info);
+        await conn!.OnTargetEvent(type, info);
 
         /* Update type if target changed status. */
+        info = conn!.Info;
         if (info.Status == TargetStatus.Connecting)
             type = TargetEventType.Connecting;
 
@@ -253,7 +264,7 @@ public class TargetConnectionManager : IDisposable
                 continue;
 
             /* Process the event. */
-            this.OnTargetEvent(reply.EventType, reply.Info);
+            await this.OnTargetEvent(reply.EventType, reply.Info);
         }
     }
 }
