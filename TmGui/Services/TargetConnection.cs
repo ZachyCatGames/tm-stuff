@@ -7,10 +7,11 @@ using System.Threading.Tasks;
 using TmGui.Htcs;
 using TmGui.Services.Rpc;
 using TmLibrary;
+using TmLibrary.nn;
 
 namespace TmGui.Services;
 
-public class TargetConnection : IDisposable
+public class TargetConnection : IDisposable, ICommandShell
 {
     public delegate void OnTimeoutElapsed(TargetConnection conn);
     public delegate Task OnShellConnected(TargetConnection conn);
@@ -53,7 +54,7 @@ public class TargetConnection : IDisposable
 
     public bool IsMissingRequiredShell => this.Shell is null && !this.requireShell; 
 
-    public bool CanSendCommands => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
+    public bool IsShellAttached => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
 
     public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell, OnTimeoutElapsed onTimeoutAction, OnShellConnected onShellConn)
     {
@@ -333,5 +334,41 @@ public class TargetConnection : IDisposable
 
         /* Update our info. */
         this.UpdateInfo(info);
+    }
+
+    /* Command shell interface. */
+    public void ThrowIfNotAttached()
+    {
+        if (!this.IsShellAttached)
+            throw new InvalidOperationException("shell isn't attached");
+    }
+    public async Task<Result> LaunchProgramFromHost(string path, string args, string unknownStr, UInt32 launchFlags)
+    {
+        this.ThrowIfNotAttached();
+        return await this.Shell!.LaunchProgramFromHost(path, args, unknownStr, launchFlags);
+    }
+
+    public async Task<Result> LaunchInstalledSystemProgram(UInt64 programId, string args)
+    {
+        this.ThrowIfNotAttached();
+        return await this.Shell!.LaunchInstalledSystemProgram(programId, args);
+    }
+
+    public async Task<Result> TerminateProcesses()
+    {
+        this.ThrowIfNotAttached();
+        return await this.Shell!.TerminateProcesses();
+    }
+
+    public async Task<Result> Reboot()
+    {
+        this.ThrowIfNotAttached();
+        return await this.Shell!.Reboot();
+    }
+
+    public async Task<Result> Shutdown()
+    {
+        this.ThrowIfNotAttached();
+        return await this.Shell!.Shutdown();
     }
 }
