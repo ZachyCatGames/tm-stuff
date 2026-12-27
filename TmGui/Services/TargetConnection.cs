@@ -319,10 +319,16 @@ public class TargetConnection : IDisposable, ICommandShell
         }
 
         /* If connected and shell session creation was deferred, restart the timeout wait. */
-        if (this.Shell is null && this.deferShell && info.Status == TargetStatus.Connected)
+        if (this.requireShell && this.Shell is null && info.Status == TargetStatus.Connected)
         {
-            this.deferShell = false;
-            this.StartTimeoutTask();
+            /* Resume the timeout. */
+            if (this.deferShell)
+            {
+                this.deferShell = false;
+                this.StartTimeoutTask();
+            }
+
+            /* Set status to connecting. */
             info.Status = TargetStatus.Connecting;
         }
         else if (this.Shell is null && this.requireShell && !this.deferShell)
