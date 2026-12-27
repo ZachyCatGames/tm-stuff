@@ -9,9 +9,9 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 {
     public TargetListViewModel TargetList { get; init; }
 
-    public MainViewModel(TargetManagerProxy proxy, IRetryDialogueCreator retryCreator)
+    public MainViewModel(TargetManagerProxy proxy, IMessageBoxFactory msgFactory)
     {
-        TargetList = new TargetListViewModel(proxy, retryCreator);
+        TargetList = new TargetListViewModel(proxy, msgFactory);
     }
 
     public void Dispose()

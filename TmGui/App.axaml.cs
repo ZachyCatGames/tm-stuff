@@ -36,7 +36,7 @@ public partial class App : Application
         {
             desktop.Exit += this.OnExit;
 
-            this.mainViewModel = new(managerProxy, new RetryDialogueCreatorForGui());
+            this.mainViewModel = new(managerProxy, new MessageBoxFactoryForGui());
             desktop.MainWindow = new MainWindow
             {
                 DataContext = this.mainViewModel,
