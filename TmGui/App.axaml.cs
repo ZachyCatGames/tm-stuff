@@ -10,6 +10,7 @@ using TmLibrary;
 using TmGui.Services;
 using System;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace TmGui;
 
@@ -27,8 +28,10 @@ public partial class App : Application
         AvaloniaXamlLoader.Load(this);
     }
 
-    public override void OnFrameworkInitializationCompleted()
+    public override async void OnFrameworkInitializationCompleted()
     {
+        Thread.Sleep(2000);
+
         /* Setup grpc channel. */
         channel = GrpcChannel.ForAddress("http://localhost:5138");
         
@@ -40,7 +43,7 @@ public partial class App : Application
         this.managerProxy = new TargetManagerProxy();
 
         /* Setup connection manager. */
-        this.connManager = TargetConnectionManager.Create(this.managerProxy).Result;
+        this.connManager = TargetConnectionManager.Create(this.managerProxy);
         
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
