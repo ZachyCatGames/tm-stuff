@@ -17,7 +17,7 @@ public class TargetConnectionManager
     private readonly List<TargetConnection> connections = new();
     private readonly Dictionary<string, TargetConnection> connectionsBySerial = new();
 
-    public delegate void TargetEventFunc(TargetEventType type, TargetInfo info);
+    public delegate void TargetEventFunc(TargetConnection conn, TargetEventType type, TargetInfo info);
     public delegate void TargetDiscoveredEventFunc(TargetInfo info);
 
     public event TargetEventFunc? TargetUpdateEvent;
@@ -49,6 +49,10 @@ public class TargetConnectionManager
 
     public async Task ConnectToTarget(string serial, bool requireShell)
     {
+        /* Do nothing if this target is already connected. */
+        if (this.connectionsBySerial.ContainsKey(serial))
+            return;
+
         /* Create a target proxy. */
         var targetImpl = this.managerImpl.CreateTarget(serial);
 
@@ -58,7 +62,14 @@ public class TargetConnectionManager
             SerialNumber = serial,
             Status = TargetStatus.Connecting
         };
-        var conn = new TargetConnection(this, targetImpl, new TargetInfo() { SerialNumber=serial }, requireShell, this.OnTargetConnectionTimeout);
+        var conn = new TargetConnection(
+            this,
+            targetImpl,
+            new TargetInfo() { SerialNumber=serial },
+            requireShell,
+            this.OnTargetConnectionTimeout,
+            this.OnTargetShellConnectionDone
+        );
 
         /* Register the connection. */
         this.connections.Add(conn);
@@ -71,12 +82,46 @@ public class TargetConnectionManager
         conn.UpdateInfo(info);
 
         /* Notify observers. */
-        this.TargetUpdateEvent?.Invoke(TargetEventType.Connecting, tempInfo);
+        this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Connecting, tempInfo);
+    }
+
+    public async Task DisconnectTarget(string serial)
+    {
+        /* Skip if this target isn't registered. */
+        if (!this.connectionsBySerial.TryGetValue(serial, out var conn))
+            return;
+
+        /* Unregister the target. */
+        this.connectionsBySerial.Remove(serial);
+        this.connections.Remove(conn);
+
+        /* Disconnect the target. */
+        await conn.DisconnectImplAsync();
     }
 
     private void OnTargetConnectionTimeout(TargetConnection conn)
     {
         
+    }
+
+
+    private async Task OnTargetShellConnectionDone(TargetConnection conn)
+    {
+        /* If connecting, send a connected event to observers. */
+        if (conn.Info.Status == TargetStatus.Connecting)
+        {
+            var newInfo = new TargetInfo()
+            {
+                SerialNumber   = conn.Info.SerialNumber,
+                Address        = conn.Info.Address,
+                Status         = TargetStatus.Connected,
+                ConnectionType = conn.Info.ConnectionType,
+                BcidVersion    = conn.Info.BcidVersion
+            };
+            await conn.OnTargetEvent(TargetEventType.Connected, newInfo);
+
+            this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Connected, newInfo);
+        }
     }
 
     private void OnTargetEvent(TargetEventType type, TargetInfo info)
@@ -88,7 +133,14 @@ public class TargetConnectionManager
             var targetImpl = this.managerImpl.CreateTarget(info.SerialNumber);
 
             /* Create and register a new connection object. */
-            conn = new TargetConnection(this, targetImpl, info, true, this.OnTargetConnectionTimeout);
+            conn = new TargetConnection(
+                this,
+                targetImpl,
+                info,
+                true,
+                this.OnTargetConnectionTimeout,
+                this.OnTargetShellConnectionDone
+            );
         }
         else if (type == TargetEventType.Disconnected)
         {
@@ -99,6 +151,18 @@ public class TargetConnectionManager
         /* Notify the target. */
         conn?.OnTargetEvent(type, info);
 
+        /* Update type if target changed status. */
+        if (info.Status == TargetStatus.Connecting)
+            type = TargetEventType.Connecting;
+
+        /* If disconnected, dispose the connection. */
+        if (type == TargetEventType.Disconnected)
+        {
+            conn!.Dispose();
+            this.connections.Remove(conn);
+            this.connectionsBySerial.Remove(info.SerialNumber);
+        }
+
         /* If disconnecting, deregister the target. */
         if (type == TargetEventType.Disconnected)
         {
@@ -106,6 +170,9 @@ public class TargetConnectionManager
             this.connectionsBySerial.Remove(info.SerialNumber);
             this.connections.Remove(conn);
         }
+
+        /* Notify all observers, defer connected events. */
+        this.TargetUpdateEvent?.Invoke(conn, type, info);
     }
 
     private async Task TargetDiscoveryWorker()
@@ -127,9 +194,6 @@ public class TargetConnectionManager
 
             /* Process the event. */
             this.OnTargetEvent(reply.EventType, reply.Info);
-
-            /* Notify all observers, defer connected events. */
-            this.TargetUpdateEvent?.Invoke(reply.EventType, reply.Info);
         }
     }
 }

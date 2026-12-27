@@ -13,6 +13,7 @@ namespace TmGui.Services;
 public class TargetConnection : IDisposable
 {
     public delegate void OnTimeoutElapsed(TargetConnection conn);
+    public delegate Task OnShellConnected(TargetConnection conn);
 
     private const int ConnectTimeoutMs = 20 * 1000;
 
@@ -26,6 +27,7 @@ public class TargetConnection : IDisposable
     private CancellationTokenSource? connectTimeoutCts = null;
 
     private Task? htcsMonitorTask = null;
+    private CancellationTokenSource? htcsMonitorCts = null;
     private readonly List<HtcsEndPoint> htcsPorts = new();
     private readonly Dictionary<string, HtcsEndPoint> htcsPortMap = new();
 
@@ -33,6 +35,7 @@ public class TargetConnection : IDisposable
     private bool deferShell;
     private Task? shellInitTask = null;
     private CancellationTokenSource? shellInitCts = null;
+    private OnShellConnected onShellConnected;
 
     public TargetInfo Info { get; private set; }
 
@@ -52,13 +55,14 @@ public class TargetConnection : IDisposable
 
     public bool CanSendCommands => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
 
-    public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell, OnTimeoutElapsed onTimeoutAction)
+    public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell, OnTimeoutElapsed onTimeoutAction, OnShellConnected onShellConn)
     {
         this.manager = mgr;
         this.targetImpl = targetImpl;
         this.requireShell = requireShell;
         this.Info = info;
         this.onTimeoutAction = onTimeoutAction;
+        this.onShellConnected = onShellConn;
 
         /* Start the timeout task. */
         this.StartTimeoutTask();
@@ -69,25 +73,57 @@ public class TargetConnection : IDisposable
         this.Info = info;
     }
 
+    private void StartTimeoutTask()
+    {
+        if (this.connectTimeoutCts is not null)
+        {
+            Debug.Assert(this.connectTimeoutTask is not null);
+            return;
+        }
+        this.connectTimeoutCts  = new CancellationTokenSource();
+        this.connectTimeoutTask = this.ConnectTimeoutWorker();
+    }
+
+    private void CancelTimeoutTask()
+    {
+        /* Cancel the timeout task. */
+        if (this.connectTimeoutTask is not null)
+        {
+            Debug.Assert(this.connectTimeoutCts is not null);
+            this.connectTimeoutCts.Cancel();
+        }
+    }
+
     private async Task ConnectTimeoutWorker()
     {
         /* Wait until the timeout or the connection finishes. */
+        bool cancel = false;
         try
         {
             await Task.Delay(ConnectTimeoutMs, this.connectTimeoutCts.Token);
         }
         catch (OperationCanceledException)
         {
-            return;
+            cancel = true;
         }
 
         /* Notify parent that we hit the timeout. */
-        if (this.Shell is null)
+        if (!cancel && this.Shell is null)
             this.onTimeoutAction(this);
+
+        /* Clear timeout state. */
+        this.connectTimeoutCts = null;
+        this.connectTimeoutTask = null;
     }
 
     public void Dispose()
     {
+        /* Stop the htcs monitor. */
+        this.StopHtcsMonitor();
+
+        /* Stop the timeout monitor. */
+        this.CancelTimeoutTask();
+
         /* Destroy the shell if it's active. */
         if (this.Shell is not null)
             this.Shell.Dispose();
@@ -97,24 +133,12 @@ public class TargetConnection : IDisposable
             this.implContext.Dispose();
     }
 
-    private void StartTimeoutTask()
+    public async Task DisconnectImplAsync()
     {
-        this.connectTimeoutCts  = new CancellationTokenSource();
-        this.connectTimeoutTask = this.ConnectTimeoutWorker();
-    }
+        /* Cleanup. */
+        this.Dispose();
 
-    private async Task CancelTimeoutTask()
-    {
-        /* Cancel the timeout task. */
-        if (this.connectTimeoutTask is not null)
-        {
-            Debug.Assert(this.connectTimeoutCts is not null);
-
-            this.connectTimeoutCts.Cancel();
-
-            await this.connectTimeoutTask;
-        }
-
+        await this.targetImpl.DisconnectAsync();
     }
 
     private async Task ConnectShell(HtcsEndPoint ep, CancellationToken ct)
@@ -127,6 +151,8 @@ public class TargetConnection : IDisposable
         this.Shell = await ScsShell.Create(new IPEndPoint(new IPAddress(ep.Ip.ToByteArray()), (int)ep.Port), ct);
     
         this.shellInitTask = null;
+
+        await this.onShellConnected(this);
     }
 
     private async Task OnHtcsPortAdded(HtcsEndPoint ev)
@@ -205,12 +231,49 @@ public class TargetConnection : IDisposable
         }
     }
 
+    private void StartHtcsMonitor()
+    {
+        if (this.htcsMonitorTask is not null)
+        {
+            Debug.Assert(this.htcsMonitorCts is not null);
+            return;
+        }
+
+        this.htcsMonitorCts = new CancellationTokenSource();
+        this.htcsMonitorTask = this.HtcsMonitorWorker();
+    }
+
+    private void StopHtcsMonitor()
+    {
+        if (this.htcsMonitorCts is not null)
+        {
+            Debug.Assert(this.htcsMonitorTask is not null);
+            this.htcsMonitorCts.Cancel();
+        }
+    }
+
     private async Task HtcsMonitorWorker()
     {
-        while (true)
+        bool done = false;
+        while (!done)
         {
             /* Wait for an event. */
-            var (res, reply) = await this.implContext.GetPortEventAsync();
+            TargetResult res;
+            PortEvent reply;
+            try
+            {
+                (res, reply) = await this.implContext!.GetPortEventAsync(this.htcsMonitorCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception)
+            {
+                DebugUtil.DebugBreak();
+                break;
+            }
+
             if (res != TargetResult.Success || reply == null)
                 continue;
 
@@ -220,6 +283,9 @@ public class TargetConnection : IDisposable
             else
                 await this.OnHtcsPortRemoved(reply.Info);
         }
+
+        this.htcsMonitorCts = null;
+        this.htcsMonitorTask = null;
     }
 
     public async Task OnTargetEvent(TargetEventType type, TargetInfo info)
@@ -237,23 +303,33 @@ public class TargetConnection : IDisposable
             this.implContext = ctx;
 
             /* Start the htcs port monitor worker. */
-            this.htcsMonitorTask = this.HtcsMonitorWorker();
+            this.StartHtcsMonitor();
 
             /* If a shell isn't needed, we're done. */
             if (!this.requireShell)
-                await this.CancelTimeoutTask();
+                this.CancelTimeoutTask();
             
             /* If a shell is required but the system isn't fully awake, defer shell creation. */
             if (this.requireShell && info.Status != TargetStatus.Connected)
             {
-                await this.CancelTimeoutTask();
+                this.CancelTimeoutTask();
                 this.deferShell = true;
             }
         }
 
         /* If connected and shell session creation was deferred, restart the timeout wait. */
         if (this.Shell is null && this.deferShell && info.Status == TargetStatus.Connected)
+        {
+            this.deferShell = false;
             this.StartTimeoutTask();
+            info.Status = TargetStatus.Connecting;
+        }
+        else if (this.Shell is null && this.requireShell && !this.deferShell)
+        {
+            /* Target when to sleep before the shell could connect, defer. */
+            this.CancelTimeoutTask();
+            this.deferShell = true;
+        }
 
         /* Update our info. */
         this.UpdateInfo(info);
