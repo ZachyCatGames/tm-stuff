@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Grpc.Net.Client;
 
-namespace TmGui.Services;
+namespace TmGui.Services.Rpc;
 
 public class TargetManagerProxy : ITargetManager
 {

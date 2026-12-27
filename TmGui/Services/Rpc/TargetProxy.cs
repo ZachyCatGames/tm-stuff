@@ -8,7 +8,7 @@ using Grpc.Core;
 using Grpc.Net.Client;
 using TmGui.Htcs;
 
-namespace TmGui.Services;
+namespace TmGui.Services.Rpc;
 
 public class TargetProxy : ITarget
 {

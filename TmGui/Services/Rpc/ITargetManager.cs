@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 
 
-namespace TmGui.Services;
+namespace TmGui.Services.Rpc;
 
 public interface ITargetManager
 {

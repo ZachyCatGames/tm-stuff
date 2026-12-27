@@ -1,6 +1,6 @@
 using System;
 
-namespace TmGui.Services;
+namespace TmGui.Services.Rpc;
 
 public class TargetContextFlags
 {

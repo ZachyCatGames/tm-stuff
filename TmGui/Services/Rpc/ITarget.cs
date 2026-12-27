@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TmGui.Htcs;
 
-namespace TmGui.Services;
+namespace TmGui.Services.Rpc;
 
 public interface ITarget
 {

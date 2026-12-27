@@ -1,9 +1,8 @@
 using System;
 using System.Diagnostics;
-using System.Linq;
-using CommunityToolkit.Mvvm.ComponentModel.__Internals;
 using TmGui.Services;
 using TmGui.Services.MessageBox;
+using TmGui.Services.Rpc;
 
 namespace TmGui.ViewModels;
 

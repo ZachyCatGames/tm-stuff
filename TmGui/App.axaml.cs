@@ -4,7 +4,8 @@ using Avalonia.Markup.Xaml;
 using TmGui.ViewModels;
 using TmGui.Views;
 using Grpc.Net.Client;
-using TmGui.Services;
+using TmGui.Services.MessageBox;
+using TmGui.Services.Rpc;
 using TmLibrary;
 
 namespace TmGui;
