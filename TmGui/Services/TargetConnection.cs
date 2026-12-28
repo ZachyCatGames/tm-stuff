@@ -270,7 +270,7 @@ public class TargetConnection : IDisposable, ICommandShell
         /* Notify observers. */
         try
         {
-            this.HtcsPortRemovedEvent(ev);
+            this.HtcsPortRemovedEvent?.Invoke(ev);
         }
         catch (Exception e)
         {
