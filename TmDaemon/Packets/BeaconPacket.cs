@@ -1,6 +1,6 @@
 namespace Test.Packets;
 
-public struct BeaconPacket
+public class BeaconPacket
 {
     private Dictionary<string, string> keys;
     

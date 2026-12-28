@@ -297,7 +297,7 @@ public class UsbTargetProvider : ITargetProvider
         this.context.RegisterHotPlug();
     }
 
-    public async Task EndTargetHotplug()
+    public void EndTargetHotplug()
     {
         Debug.Assert(hotplugCts != null);
         Debug.Assert(hotplugMonitor != null);
@@ -306,12 +306,12 @@ public class UsbTargetProvider : ITargetProvider
         this.context.UnregisterHotPlug();
         
         /* Signal that we're done. */
-        await this.hotplugCts.CancelAsync();
+        this.hotplugCts.Cancel();
 #if !DEBUG
         try
 #endif
         {
-            await this.hotplugMonitor;
+            this.hotplugMonitor.Wait();
         }
 #if !DEBUG
         catch (Exception e)
@@ -388,15 +388,15 @@ public class UsbTargetProvider : ITargetProvider
                 Debug.WriteLine(LogPrefix + "reading beacon packet");
 
                 beacon = await reader.GetBeacon();
-                if (beacon == null)
+                if (beacon is null)
                     return;
                 
                 /* Check if this is an asleep connected target. */
-                var isConnected = this.connectedBySerial.TryGetValue(beacon?.SN, out target);
-                reconnect = isConnected && target.Info.Status == TargetStatus.Asleep && beacon?.PS != 0;
+                var isConnected = this.connectedBySerial.TryGetValue(beacon!.SN, out target);
+                reconnect = isConnected && target!.Info.Status == TargetStatus.Asleep && beacon!.PS != 0;
                 if (reconnect)
                 {
-                    Debug.WriteLine(LogPrefix + "device is a target resuming from sleep: " + target.Info.SerialNumber);
+                    Debug.WriteLine(LogPrefix + "device is a target resuming from sleep: " + target!.Info.SerialNumber);
 
                     /* Start the connection. */
                     if (!await this.StartConnectionImpl(reader, true))
@@ -411,8 +411,14 @@ public class UsbTargetProvider : ITargetProvider
             Debug.Assert(beacon != null);
             if (reconnect)
             {
+                Debug.Assert(target is not null);
+
                 /* Give the device to the target. */
                 await target.NotifyResume((UsbDevice)dev.Clone());
+
+                /* Register the device as attached. */
+                this.attachedByBusId.Add(idStr, target.Info);
+                this.attachedBySerial.Add(target.Info.SerialNumber, (target.Info, idStr));
             }
             else
             {
@@ -421,9 +427,9 @@ public class UsbTargetProvider : ITargetProvider
                 {
                     Address        = idStr,
                     ConnectionType = "USB",
-                    SerialNumber   = beacon?.SN,
+                    SerialNumber   = beacon!.SN,
                     Status         = TargetStatus.Disconnected,
-                    BcidVersion    = (int)beacon?.BCID
+                    BcidVersion    = (int)beacon!.BCID
                 };
 
                 /* Add target info. */
