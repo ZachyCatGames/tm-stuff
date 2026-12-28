@@ -402,6 +402,14 @@ public class UsbTargetProvider : ITargetProvider
                     if (!await this.StartConnectionImpl(reader, true))
                         return;
                 }
+                else if (isConnected && target!.Info.Status == TargetStatus.Asleep)
+                {
+                    Debug.WriteLine(LogPrefix + "device was disconnected while suspended, starting new connection");
+
+                    /* This happens if the target was disconnected during sleep. */
+                    /* Disconnect the current instance. */
+                    await this.parent.DisconnectTargetAsync(target!);
+                }
                 else
                 {
                     Debug.WriteLine(LogPrefix + "device is a new target");

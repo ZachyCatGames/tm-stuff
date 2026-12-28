@@ -11,5 +11,5 @@ public interface ITargetProvider : IDisposable
     public Task<Target.Target?> ConnectAsync(string serialNumber);
 
     public void BeginTargetHotplug();
-    public Task EndTargetHotplug();
+    public void EndTargetHotplug();
 }
