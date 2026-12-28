@@ -17,7 +17,7 @@ public static class MessageBoxFactoryExtensions
         public IMessageBox DisplayMessageBox(string message, Func<Task> closeAction)
         {
             var win = msgFactory.CreateMessageBox(message, closeAction);
-            win.Close();
+            win.Show();
             return win;
         }
 
