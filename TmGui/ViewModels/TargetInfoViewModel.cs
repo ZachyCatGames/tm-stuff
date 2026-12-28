@@ -174,10 +174,14 @@ public partial class TargetInfoViewModel : ViewModelBase
     
     private void OnConnected(TargetConnection manager)
     {
-        /* Do nothing if the manager is already set. */
+        /* Unregister from old manager if needed. */
         if (this.manager is not null)
         {
             Debug.Assert(this.shell is not null);
+
+            /* Unregister port events. */
+            this.manager.UnregisterPortAddedHandler(this.OnPortAdded);
+            this.manager.UnregisterPortRemovedHandler(this.OnPortRemoved);
         }
 
         /* Setup manager/shell. */
