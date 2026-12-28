@@ -64,12 +64,18 @@ public class Target : IDisposable
     private RemoteVideoServer? remoteVideoServer = null;
     
     public TargetInfo Info { get; private set; }
+
+    public bool IsSuspended => this.Info.Status == TargetStatus.MinimalSleep || this.Info.Status == TargetStatus.Asleep;
     
     public bool SupportsPmStateUpdates          => BcidVersionForPmStateUpdates <= Info.BcidVersion;
     public bool SupportsHtcsSendProgressUpdates => BcidVersionForHtcsSendProgressUpdates <= Info.BcidVersion;
 
+    public string LogPrefix => string.Format("[target {0}] ", this.Info.SerialNumber);
+
     private async Task OnPmStateChanged(TargetEventType trans)
     {
+        Debug.WriteLine(LogPrefix + "changing power state to: " + trans);
+
         /* Update our state as appropriate. */
         switch (trans)
         {
@@ -148,6 +154,8 @@ public class Target : IDisposable
     public void Dispose()
     {
         using var l = AcquireLock();
+
+        Debug.WriteLine(LogPrefix + "disposing");
         
         /* Lock out new tasks. */
         this.serviceManager.InitiateLock = true;
@@ -172,10 +180,14 @@ public class Target : IDisposable
         
         /* Finalize the htcs socket manager. */
         this.targetSocketManager.Dispose();
+
+        Debug.WriteLine(LogPrefix + "disposed");
     }
 
     private async Task OnSuspend()
     {
+        Debug.WriteLine(LogPrefix + "suspending");
+
         /* Tag ourself as suspended. */
         Debug.Assert(this.Info != null);
         this.Info.Status = TargetStatus.Asleep;
@@ -186,16 +198,18 @@ public class Target : IDisposable
 
     public async Task NotifyResume(object obj)
     {
+        Debug.WriteLine(LogPrefix + "resuming");
+
         Debug.Assert(this.Info != null);
         Debug.Assert(this.Info.Status == TargetStatus.Asleep);
 
         /* Notify pm service. */
-        this.pmService.NotifyResumed();
+        await this.pmService.NotifyResumed();
         
         /* Attempt resuming the packet manager. */
         await this.packetManager.NotifyResumeAsync(obj);
         
-        Console.WriteLine("[target] resumed");
+        Debug.WriteLine(LogPrefix + "resumed");
     }
 
     public async Task<int> InitializeClientContext(UInt64 flags)

@@ -28,6 +28,8 @@ public class UsbPacketManager : IPacketManager
     private SemaphoreSlim cancelSem = new(0);
     private bool cancelForAbrupt = false;
 
+    private string LogPrefix => string.Format("[usbmgr {0}] ", this.SerialNumber);
+
     public LocationId UsbLocationId { get; init; }
 
     private bool isSuspended = false;
@@ -114,6 +116,8 @@ public class UsbPacketManager : IPacketManager
     private void OnAbruptClose()
     {
         using var l = this.abruptDisconnectLock.EnterScope();
+
+        Debug.WriteLine(LogPrefix + "abrupt close");
         
         /* Signal the cts if this is the first thread. */
         int count = Interlocked.Increment(ref this.curAbruptThreadCount);
@@ -191,6 +195,7 @@ public class UsbPacketManager : IPacketManager
             }
             catch(AggregateException)
             {
+                Debug.WriteLine(LogPrefix + "send thread cancelled");
                 this.cancelSem.Release();
                 if (cancelForAbrupt)
                     this.OnAbruptClose();
@@ -204,6 +209,7 @@ public class UsbPacketManager : IPacketManager
             Error err = SendPacketImpl(pkt);
             if (this.threadCts.Token.IsCancellationRequested)
             {
+                Debug.WriteLine(LogPrefix + "send thread cancelled");
                 this.cancelSem.Release();
                 return;
             }
@@ -211,6 +217,7 @@ public class UsbPacketManager : IPacketManager
             /* Treat other errors as an abrupt disconnect. */
             if (err != Error.Success)
             {
+                Debug.WriteLine(LogPrefix + "send thread error: " + err);
                 this.cancelSem.Release();
                 this.OnAbruptClose();
                 return;
@@ -233,6 +240,7 @@ public class UsbPacketManager : IPacketManager
             Error err = this.RecvPacket(ref pkt);
             if (this.threadCts.Token.IsCancellationRequested)
             {
+                Debug.WriteLine(LogPrefix + "recv thread cancelled");
                 this.cancelSem.Release();
                 return;
             }
@@ -240,6 +248,7 @@ public class UsbPacketManager : IPacketManager
             /* Treat other errors as an abrupt disconnect. */
             if (err != Error.Success)
             {
+                Debug.WriteLine(LogPrefix + "recv thread error: " + err);
                 this.cancelSem.Release();
                 this.OnAbruptClose();
                 return;

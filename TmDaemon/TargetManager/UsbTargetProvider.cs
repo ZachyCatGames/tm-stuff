@@ -139,6 +139,8 @@ public class UsbTargetProvider : ITargetProvider
     private readonly Dictionary<string, (TargetInfo, string)> attachedBySerial = new();
     private bool discoveryEnabled = false;
 
+    private string LogPrefix => "[usb provider] ";
+
     public UsbTargetProvider(ITargetManager parent, IHostSocketManager socketManager)
     {
         this.parent        = parent;
@@ -339,15 +341,19 @@ public class UsbTargetProvider : ITargetProvider
         using UsbDevice dev = e.Device;
         LocationId id = dev.LocationId;
         string idStr = id.ToString();
+
+        Debug.WriteLine(LogPrefix + "device connected, busid: " + idStr);
         
         /* Do nothing if this is already registered. */
         if (this.attachedByBusId.ContainsKey(idStr))
             return;
         
-        /* Check if the device corresponds to an already-connected device. */
-        if (this.connectedByBusId.TryGetValue(id.ToString(), out var foundTarg))
+        /* Check if the device corresponds to an already-connected, awake device. */
+        if (this.connectedByBusId.TryGetValue(id.ToString(), out var foundTarg) && !foundTarg.IsSuspended)
         {
             Debug.Assert(this.connectedBySerial.ContainsKey(foundTarg.Info.SerialNumber));
+
+            Debug.WriteLine(LogPrefix + "device is an already registered target: " + foundTarg.Info.SerialNumber);
             
             var info = new TargetInfo()
             {
@@ -370,6 +376,8 @@ public class UsbTargetProvider : ITargetProvider
         /* Ignore it if it's not a NintendoSDK device. */
         if (dev.ProductId == SdkProductId || dev.VendorId == SdkVendorId)
         {
+            Debug.WriteLine(LogPrefix + "device is a target");
+
             dev.Open();
 
             bool reconnect = false;
@@ -377,6 +385,8 @@ public class UsbTargetProvider : ITargetProvider
             BeaconPacket? beacon;
             using (var reader = new TargetInfoReader((UsbDevice)dev.Clone()))
             {
+                Debug.WriteLine(LogPrefix + "reading beacon packet");
+
                 beacon = await reader.GetBeacon();
                 if (beacon == null)
                     return;
@@ -386,9 +396,15 @@ public class UsbTargetProvider : ITargetProvider
                 reconnect = isConnected && target.Info.Status == TargetStatus.Asleep && beacon?.PS != 0;
                 if (reconnect)
                 {
+                    Debug.WriteLine(LogPrefix + "device is a target resuming from sleep: " + target.Info.SerialNumber);
+
                     /* Start the connection. */
                     if (!await this.StartConnectionImpl(reader, true))
                         return;
+                }
+                else
+                {
+                    Debug.WriteLine(LogPrefix + "device is a new target");
                 }
             }
 
@@ -415,6 +431,10 @@ public class UsbTargetProvider : ITargetProvider
                 this.attachedByBusId.Add(idStr, info);
                 this.attachedBySerial.Add(info.SerialNumber, (info, idStr));
             }
+        }
+        else
+        {
+            Debug.WriteLine(LogPrefix + "device is not a target");
         }
     }
 

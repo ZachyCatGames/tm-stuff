@@ -66,19 +66,22 @@ public class TargetManagerImpl : ITargetManager
     
     private async Task DisconnectMonitor()
     {
-        /* Wait for a disconnect. */
-        Target.Target target;
-        try
+        while (true)
         {
-            target = await disconnectTargets.Reader.ReadAsync(disconnectTokenSource.Token);
+            /* Wait for a disconnect. */
+            Target.Target target;
+            try
+            {
+                target = await disconnectTargets.Reader.ReadAsync(disconnectTokenSource.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            
+            /* Disconnect. */
+            await this.DisconnectTargetAsync(target);
         }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        
-        /* Disconnect. */
-        await this.DisconnectTargetAsync(target);
     }
 
     private async Task InitializeEventContextImpl(TargetManagerClientContext ctx)
@@ -285,27 +288,20 @@ public class TargetManagerImpl : ITargetManager
 
     public async Task DisconnectTargetAsync(Target.Target target)
     {
-        /* Grab its serial number. */
-        var info = target.Info;
-        
         /* Dispose the target. */
         target.Dispose();
 
-        if (info != null)
-        {
-            /* Remove the target from our dict. */
-            /* Do nothing if it's not an active conn. */
-            if (!targets.Remove(info.SerialNumber))
-                return;
+        /* Remove the target from our dict. */
+        /* Do nothing if it's not an active conn. */
+        if (!targets.Remove(target.Info.SerialNumber))
+            return;
+    
+        /* Update status. */
+        target.Info.Status = TargetStatus.Disconnected;
         
-            /* Update status. */
-            info.Status = TargetStatus.Disconnected;
-            
-            /* Send a disconnect event to all listeners. */
-            using (var l = await AsyncLockHolder.EnterAsync(targetEvLock))
-                targetEvCallbacks.ForEach(c => c.OnNext(new TargetEvent(info, TargetEventType.Disconnected)));
-
-        }
+        /* Send a disconnect event to all listeners. */
+        using (var l = await AsyncLockHolder.EnterAsync(targetEvLock))
+            targetEvCallbacks.ForEach(c => c.OnNext(new TargetEvent(target.Info, TargetEventType.Disconnected)));
     }
 
     public async Task<Target.Target?> GetTargetAsync(string serialNumber)
