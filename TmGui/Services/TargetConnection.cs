@@ -59,7 +59,7 @@ public class TargetConnection : IDisposable, ICommandShell
 
     public bool IsShellAttached => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
 
-    private string LogPrefix => string.Format("[target {0}]", this.Info.SerialNumber);
+    private string LogPrefix => string.Format("[target {0}] ", this.Info.SerialNumber);
 
     public TargetConnection(IManagerInterface mgr, ITarget targetImpl, TargetInfo info, bool requireShell)
     {
