@@ -18,7 +18,7 @@ public class TargetConnection : IDisposable, ICommandShell
     {
         public Task OnTimeoutElapsed(TargetConnection conn);
         public Task OnShellConnected(TargetConnection conn);
-        public Task OnConnectionFailure(TargetConnection conn);
+        public Task OnConnectionFailure(TargetConnection conn, string message = "");
     }
 
     private const int ConnectTimeoutMs = 20 * 1000;
@@ -200,7 +200,7 @@ public class TargetConnection : IDisposable, ICommandShell
         if (!success)
         {
             Debug.WriteLine(LogPrefix + "shell connection failed");
-            await this.manager.OnConnectionFailure(this);
+            await this.manager.OnConnectionFailure(this, "failed to connect to shell");
             return;
         }
 
@@ -348,7 +348,7 @@ public class TargetConnection : IDisposable, ICommandShell
             {
                 /* Signal a connection failure if this wasn't due to a cancellation. */
                 if (e.StatusCode != StatusCode.Cancelled)
-                    _ = this.manager.OnConnectionFailure(this);
+                    _ = this.manager.OnConnectionFailure(this, "failed to read htcs port event");
                 break;
             }
             catch (Exception e)
@@ -359,7 +359,11 @@ public class TargetConnection : IDisposable, ICommandShell
             }
 
             if (res != TargetResult.Success || reply == null)
-                continue;
+            {
+                Debug.WriteLine(LogPrefix + "HtcsMonitorWorker: GetPortEvent failed: " + res);
+                _ = this.manager.OnConnectionFailure(this, "htcs port scan failed: " + res);
+                return;
+            }
 
             /* Update our port list. */
             if (reply.Type == PortEventType.Added)

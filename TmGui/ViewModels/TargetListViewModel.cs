@@ -47,8 +47,9 @@ public partial class TargetListViewModel : ViewModelBase
         this.msgFactory = msgFactory;
 
         /* Register event handlers. */
-        this.manager.TargetUpdateEvent += this.TargetEventHandler;
-        this.manager.TargetDiscoveredEvent += this.TargetDiscoveredEventHandler;
+        this.manager.RegisterTargetEventHandler(this.TargetEventHandler);
+        this.manager.RegisterTargetDiscoveryHandler(this.TargetDiscoveredEventHandler);
+        this.manager.TargetConnectionFailureEvent += this.TargetConnectionFailureEvent;
     }
 
     private void TargetEventHandler(TargetConnection conn, TargetEventType type, TargetInfo info)
@@ -84,6 +85,13 @@ public partial class TargetListViewModel : ViewModelBase
             Targets.Add(targ);
             targetMap.Add(info.SerialNumber, targ);
         }
+    }
+
+    private void TargetConnectionFailureEvent(TargetConnection conn, string message)
+    {
+        /* Display the message. */
+        string msgFormatted = string.Format("Failed to connect to {0}:\n\n{1}", conn.Info.SerialNumber, message);
+        this.msgFactory.DisplayMessageBox(msgFormatted, async () => {});
     }
 
     private async Task ConnectImpl(TargetInfoViewModel target)

@@ -22,7 +22,7 @@ public class TargetConnectionManager : IDisposable
 
         public Task OnTimeoutElapsed(TargetConnection conn) => this.manager.OnTargetConnectionTimeout(conn);
         public Task OnShellConnected(TargetConnection conn) => this.manager.OnTargetShellConnectionDone(conn);
-        public Task OnConnectionFailure(TargetConnection conn) => this.manager.OnTargetConnectionFailure(conn);
+        public Task OnConnectionFailure(TargetConnection conn, string message = "") => this.manager.OnTargetConnectionFailure(conn, message);
     } 
 
     private readonly ITargetManager managerImpl;
@@ -42,10 +42,13 @@ public class TargetConnectionManager : IDisposable
 
     public delegate void TargetEventFunc(TargetConnection conn, TargetEventType type, TargetInfo info);
     public delegate void TargetDiscoveredEventFunc(TargetInfo info);
+    public delegate void TargetConnFailureEventFunc(TargetConnection conn, string message);
 
-    public event TargetEventFunc? TargetUpdateEvent;
+    private event TargetEventFunc? TargetUpdateEvent;
 
-    public event TargetDiscoveredEventFunc? TargetDiscoveredEvent;
+    private event TargetDiscoveredEventFunc? TargetDiscoveredEvent;
+
+    public event TargetConnFailureEventFunc? TargetConnectionFailureEvent;
 
 
     private TargetConnectionManager(ITargetManager impl, ITargetManager.IUserContext implContext)
@@ -177,7 +180,7 @@ public class TargetConnectionManager : IDisposable
     private Task OnTargetConnectionTimeout(TargetConnection conn)
     {
         /* Disconnect the target. */
-        return this.DisconnectTargetImplAsync(conn);
+        return this.OnTargetConnectionFailure(conn, "connect timeout elapsed");
     }
 
     private async Task OnTargetShellConnectionDone(TargetConnection conn)
@@ -207,10 +210,13 @@ public class TargetConnectionManager : IDisposable
         }
     }
 
-    private Task OnTargetConnectionFailure(TargetConnection conn)
+    private async Task OnTargetConnectionFailure(TargetConnection conn, string message)
     {
         /* Disconnect the target. */
-        return this.DisconnectTargetImplAsync(conn);
+        await this.DisconnectTargetImplAsync(conn);
+
+        /* Notify observers. */
+        this.TargetConnectionFailureEvent?.Invoke(conn, message);
     }
 
     private async Task OnTargetEvent(TargetEventType type, TargetInfo info)
