@@ -12,8 +12,23 @@ namespace TmGui.Services;
 
 public class TargetConnectionManager : IDisposable
 {
+    private class ManagerInteraceImpl : TargetConnection.IManagerInterface
+    {
+        public TargetConnectionManager manager;
+        public ManagerInteraceImpl(TargetConnectionManager manager)
+        {
+            this.manager = manager;
+        }
+
+        public Task OnTimeoutElapsed(TargetConnection conn) => this.manager.OnTargetConnectionTimeout(conn);
+        public Task OnShellConnected(TargetConnection conn) => this.manager.OnTargetShellConnectionDone(conn);
+        public Task OnConnectionFailure(TargetConnection conn) => this.manager.OnTargetConnectionFailure(conn);
+    } 
+
     private readonly ITargetManager managerImpl;
     private readonly ITargetManager.IUserContext implContext;
+
+    private readonly ManagerInteraceImpl connInterface;
 
     private readonly Task targetDiscoveryTask;
     private readonly CancellationTokenSource targetDiscoveryCts = new();
@@ -45,6 +60,9 @@ public class TargetConnectionManager : IDisposable
 
         /* Start the event monitor thread. */
         this.targetEventTask = this.TargetEventWorker();
+
+        /* Setup manager interface for connections. */
+        this.connInterface = new ManagerInteraceImpl(this);
     }
 
     public void Dispose()
@@ -110,14 +128,7 @@ public class TargetConnectionManager : IDisposable
             SerialNumber = serial,
             Status = TargetStatus.Connecting
         };
-        var conn = new TargetConnection(
-            this,
-            targetImpl,
-            new TargetInfo() { SerialNumber=serial },
-            requireShell,
-            this.OnTargetConnectionTimeout,
-            this.OnTargetShellConnectionDone
-        );
+        var conn = new TargetConnection(this.connInterface, targetImpl, new TargetInfo() { SerialNumber=serial }, requireShell);
 
         /* Register the connection. */
         this.connections.Add(conn);
@@ -133,18 +144,23 @@ public class TargetConnectionManager : IDisposable
         this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Connecting, tempInfo);
     }
 
-    public async Task DisconnectTarget(string serial)
+    public async Task DisconnectTargetAsync(string serial)
     {
         /* Skip if this target isn't registered. */
         if (!this.connectionsBySerial.TryGetValue(serial, out var conn))
             return;
 
+        await this.DisconnectTargetImplAsync(conn);
+    }
+
+    private async Task DisconnectTargetImplAsync(TargetConnection conn)
+    {
         /* Unregister the target. */
-        this.connectionsBySerial.Remove(serial);
+        this.connectionsBySerial.Remove(conn.Info.SerialNumber);
         this.connections.Remove(conn);
 
         /* Disconnect the target. */
-        await conn.DisconnectImplAsync();
+        _ = conn.DisconnectImplAsync();
 
         /* Notify observers of the disconnect. */
         var newInfo = new TargetInfo()
@@ -158,10 +174,10 @@ public class TargetConnectionManager : IDisposable
         this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Disconnected, newInfo);
     }
 
-    private void OnTargetConnectionTimeout(TargetConnection conn)
+    private Task OnTargetConnectionTimeout(TargetConnection conn)
     {
-        Debug.WriteLine("TODO: Target timeout");
-        DebugUtil.DebugBreak();
+        /* Disconnect the target. */
+        return this.DisconnectTargetImplAsync(conn);
     }
 
     private async Task OnTargetShellConnectionDone(TargetConnection conn)
@@ -179,8 +195,22 @@ public class TargetConnectionManager : IDisposable
             };
             await conn.OnTargetEvent(TargetEventType.Connected, newInfo);
 
-            this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Connected, newInfo);
+            try
+            {
+                this.TargetUpdateEvent?.Invoke(conn, TargetEventType.Connected, newInfo);
+            }
+            catch (Exception e)
+            {
+                Debug.WriteLine("[target] OnTargetShellConnectionDone: unknown exception:\n{0}", e);
+                DebugUtil.DebugBreak();
+            }
         }
+    }
+
+    private Task OnTargetConnectionFailure(TargetConnection conn)
+    {
+        /* Disconnect the target. */
+        return this.DisconnectTargetImplAsync(conn);
     }
 
     private async Task OnTargetEvent(TargetEventType type, TargetInfo info)
@@ -192,14 +222,7 @@ public class TargetConnectionManager : IDisposable
             var targetImpl = this.managerImpl.CreateTarget(info.SerialNumber);
 
             /* Create and register a new connection object. */
-            conn = new TargetConnection(
-                this,
-                targetImpl,
-                info,
-                true,
-                this.OnTargetConnectionTimeout,
-                this.OnTargetShellConnectionDone
-            );
+            conn = new TargetConnection(this.connInterface,targetImpl, info, true);
         }
         else if (type == TargetEventType.Disconnected)
         {

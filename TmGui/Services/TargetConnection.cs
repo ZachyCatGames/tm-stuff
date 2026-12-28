@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using Grpc.Core;
 using TmGui.Htcs;
 using TmGui.Services.Rpc;
 using TmLibrary;
@@ -13,16 +14,18 @@ namespace TmGui.Services;
 
 public class TargetConnection : IDisposable, ICommandShell
 {
-    public delegate void OnTimeoutElapsed(TargetConnection conn);
-    public delegate Task OnShellConnected(TargetConnection conn);
+    public interface IManagerInterface
+    {
+        public Task OnTimeoutElapsed(TargetConnection conn);
+        public Task OnShellConnected(TargetConnection conn);
+        public Task OnConnectionFailure(TargetConnection conn);
+    }
 
     private const int ConnectTimeoutMs = 20 * 1000;
 
-    private readonly TargetConnectionManager manager;
+    private readonly IManagerInterface manager;
     private readonly ITarget targetImpl;
     private ITarget.IUserContext? implContext = null;
-
-    private readonly OnTimeoutElapsed onTimeoutAction;
 
     private Task? connectTimeoutTask = null;
     private CancellationTokenSource? connectTimeoutCts = null;
@@ -36,7 +39,6 @@ public class TargetConnection : IDisposable, ICommandShell
     private bool deferShell;
     private Task? shellInitTask = null;
     private CancellationTokenSource? shellInitCts = null;
-    private OnShellConnected onShellConnected;
 
     public TargetInfo Info { get; private set; }
     public TargetEventType LastEvent { get; private set; } = TargetEventType.Unknown;
@@ -51,20 +53,20 @@ public class TargetConnection : IDisposable, ICommandShell
     public delegate void HtcsPortRemovedFunc(HtcsEndPoint ep);
 
     private event HtcsPortAddedFunc? HtcsPortAddedEvent;
-    private event HtcsPortRemovedFunc HtcsPortRemovedEvent;
+    private event HtcsPortRemovedFunc? HtcsPortRemovedEvent;
 
     public bool IsMissingRequiredShell => this.Shell is null && !this.requireShell; 
 
     public bool IsShellAttached => this.Shell is not null && this.Info.Status == TargetStatus.Connected;
 
-    public TargetConnection(TargetConnectionManager mgr, ITarget targetImpl, TargetInfo info, bool requireShell, OnTimeoutElapsed onTimeoutAction, OnShellConnected onShellConn)
+    private string LogPrefix => string.Format("[target {0}]", this.Info.SerialNumber);
+
+    public TargetConnection(IManagerInterface mgr, ITarget targetImpl, TargetInfo info, bool requireShell)
     {
         this.manager = mgr;
         this.targetImpl = targetImpl;
         this.requireShell = requireShell;
         this.Info = info;
-        this.onTimeoutAction = onTimeoutAction;
-        this.onShellConnected = onShellConn;
 
         /* Start the timeout task. */
         this.StartTimeoutTask();
@@ -126,7 +128,10 @@ public class TargetConnection : IDisposable, ICommandShell
 
         /* Notify parent that we hit the timeout. */
         if (!cancel && this.Shell is null)
-            this.onTimeoutAction(this);
+        {
+            Debug.WriteLine(LogPrefix + "Connection timeout elapsed");
+            this.manager.OnTimeoutElapsed(this);
+        }
 
         /* Clear timeout state. */
         this.connectTimeoutCts = null;
@@ -152,24 +157,56 @@ public class TargetConnection : IDisposable, ICommandShell
 
     public async Task DisconnectImplAsync()
     {
+        Debug.WriteLine(LogPrefix + "disconnect");
+
         /* Cleanup. */
         this.Dispose();
 
         await this.targetImpl.DisconnectAsync();
+
+        Debug.WriteLine(LogPrefix + "disconnected");
     }
 
     private async Task ConnectShell(HtcsEndPoint ep, CancellationToken ct)
     {
+        Debug.WriteLine(LogPrefix + "connecting to shell");
+
         /* Destroy current shell if we have one. */
         if (this.Shell is not null)
             this.Shell.Dispose();
 
         /* Create a new shell. */
-        this.Shell = await ScsShell.Create(new IPEndPoint(new IPAddress(ep.Ip.ToByteArray()), (int)ep.Port), ct);
-    
+        bool success = false;
+        for (int i = 0; i < 5; i++)
+        {
+            success = true;
+            try
+            {
+                this.Shell = await ScsShell.Create(new IPEndPoint(new IPAddress(ep.Ip.ToByteArray()), (int)ep.Port), ct);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("ConnectShell failed, retrying...\n{0}", e);
+                success = false;
+            }
+
+            if (success)
+                break;
+        }
+
         this.shellInitTask = null;
 
-        await this.onShellConnected(this);
+        /* Handle connection failure. */
+        if (!success)
+        {
+            Debug.WriteLine(LogPrefix + "shell connection failed");
+            await this.manager.OnConnectionFailure(this);
+            return;
+        }
+
+        await this.manager.OnShellConnected(this);
+
+        Debug.WriteLine(LogPrefix + "shell connected");
     }
 
     private async Task OnHtcsPortAdded(HtcsEndPoint ev)
@@ -180,6 +217,8 @@ public class TargetConnection : IDisposable, ICommandShell
         /* Register the new port. */
         this.htcsPortMap.Add(ev.PortName, ev);
         this.htcsPorts.Add(ev);
+
+        Debug.WriteLine(LogPrefix + string.Format("Added port: peer={1}, name={2}, ip={3}, port={4}", this.Info.SerialNumber, ev.PeerName, ev.PortName, ev.Ip, ev.Port));
 
         /* Process special ports. */
         if (ev.PortName == CommandShellBuilderImpl.CsName)
@@ -203,7 +242,15 @@ public class TargetConnection : IDisposable, ICommandShell
         }
 
         /* Notify observers. */
-        this.HtcsPortAddedEvent?.Invoke(ev);
+        try
+        {
+            this.HtcsPortAddedEvent?.Invoke(ev);
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine(LogPrefix + "OnHtcsPortAdded: unknown exception in handler:\n" + e);
+            DebugUtil.DebugBreak();
+        }
     }
 
     private async Task OnHtcsPortRemoved(HtcsEndPoint ev)
@@ -218,8 +265,18 @@ public class TargetConnection : IDisposable, ICommandShell
         this.htcsPorts.Remove(oldPort);
         this.htcsPortMap.Remove(ev.PortName);
 
+        Debug.WriteLine(LogPrefix + string.Format("Removed port: peer={1}, name={2}, ip={3}, port={4}", this.Info.SerialNumber, ev.PeerName, ev.PortName, ev.Ip, ev.Port));
+
         /* Notify observers. */
-        this.HtcsPortRemovedEvent(ev);
+        try
+        {
+            this.HtcsPortRemovedEvent(ev);
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine(LogPrefix + "OnHtcsPortRemoved: unknown exception in handler:\n" + e);
+            DebugUtil.DebugBreak();
+        }
 
         /* Process special ports. */
         if (ev.PortName == CommandShellBuilderImpl.CsName)
@@ -240,8 +297,10 @@ public class TargetConnection : IDisposable, ICommandShell
             /* Destroy the shell. */
             if (this.Shell is not null)
             {
+                Debug.WriteLine(LogPrefix + "disconnecting shell");
                 this.Shell.Dispose();
                 this.Shell = null;
+                Debug.WriteLine(LogPrefix + "disconnected shell");
 
                 /* TODO: restart the shell timeout task? */
             }
@@ -285,8 +344,16 @@ public class TargetConnection : IDisposable, ICommandShell
             {
                 break;
             }
-            catch (Exception)
+            catch (RpcException e)
             {
+                /* Signal a connection failure if this wasn't due to a cancellation. */
+                if (e.StatusCode != StatusCode.Cancelled)
+                    _ = this.manager.OnConnectionFailure(this);
+                break;
+            }
+            catch (Exception e)
+            {
+                Debug.WriteLine(LogPrefix + "HtcsMonitorWorker: unknown exception:\n" + e);
                 DebugUtil.DebugBreak();
                 break;
             }

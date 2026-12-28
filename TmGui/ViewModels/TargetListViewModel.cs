@@ -95,7 +95,7 @@ public partial class TargetListViewModel : ViewModelBase
     private async Task DisconnectImpl(TargetInfoViewModel target)
     {
         /* Ask the target to disconnect. */
-        await manager.DisconnectTarget(target.SerialNumber);
+        await manager.DisconnectTargetAsync(target.SerialNumber);
     }
     
     [RelayCommand]
