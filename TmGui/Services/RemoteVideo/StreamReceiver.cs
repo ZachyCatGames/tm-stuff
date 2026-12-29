@@ -54,19 +54,23 @@ public class StreamReceiver
         while (true)
         {
             /* Read the frame header. */
-            int recv = await source.ReceiveAsync(header, this.cancel);
+            int recv = await SocketUtil.ReceiveExactAsync(source, header, this.cancel);
             if (recv != 0x14)
             {
                 Debug.WriteLine("TODO");
                 DebugUtil.DebugBreak();
             }
 
+
+
             /* Parse the header. */
             ref var hdr = ref Unsafe.As<byte, StreamFrameHeader>(ref header[0]);
             var packet = new StreamPacket(type, ref hdr);
 
+            Debug.WriteLine($"[RemoteVideo] Packet: size={hdr.DataSize}, ts={hdr.StartTimestamp}, frames={hdr.NumFrames}");
+
             /* Read stream data. */
-            recv = await source.ReceiveAsync(packet.Buffer.Buffer!);
+            recv = await SocketUtil.ReceiveExactAsync(source, packet.Buffer.ArraySegment!, this.cancel);
             if (recv != packet.Buffer.Length)
             {
                 Debug.WriteLine("TODO");
