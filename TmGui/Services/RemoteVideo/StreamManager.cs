@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,7 +15,7 @@ public class StreamManager
 
     private Task? readerTask;
 
-    private CancellationTokenSource cts = new();
+    private CancellationToken cancel = default;
 
     private string LogPrefix => "[RemoteVideo] ";
 
@@ -24,9 +25,21 @@ public class StreamManager
         this.videoProcessor = videoProcessor;
     }
 
-    public void Start()
+    public static async Task<StreamManager> Create(DecoderContext decoder, IPEndPoint videoIp, CancellationToken ct)
     {
+        var recv = await StreamReceiver.Create(videoIp, ct);
+        var vid = new H264DecoderProcessor(decoder);
+
+        return new StreamManager(recv, vid);
+    }
+
+    public void Start(CancellationToken ct = default)
+    {
+        this.cancel = ct;
         this.readerTask = this.ReaderTask();
+
+        /* Start receiver task. */
+        this.receiver.Start(ct);
     }
 
     public async Task ReaderTask()
@@ -36,11 +49,11 @@ public class StreamManager
             while (true)
             {
                 /* Wait for a packet. */
-                var packet = await this.receiver.GetNextPacket(this.cts.Token);
+                var packet = await this.receiver.GetNextPacket(this.cancel);
 
                 /* Forward it to the appropriate location. */
                 if (packet.Type == StreamType.Video)
-                    this.videoProcessor.ProcessBytes(packet.Buffer.Buffer!);
+                    this.videoProcessor.ProcessPacket(packet);
                 else
                     packet.Buffer.Release();
             }

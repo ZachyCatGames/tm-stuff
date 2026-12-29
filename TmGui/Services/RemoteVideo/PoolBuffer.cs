@@ -1,5 +1,6 @@
 
 
+using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
@@ -16,6 +17,8 @@ public class PoolBuffer
 
     public byte[]? Buffer { get; private set; }
     public int Length { get; private set; }
+
+    public Span<byte> Span => new Span<byte>(this.Buffer);
 
     private static PoolBuffer GetInstance()
     {
