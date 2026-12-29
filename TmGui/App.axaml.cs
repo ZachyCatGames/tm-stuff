@@ -11,6 +11,8 @@ using TmGui.Services;
 using System;
 using System.Threading.Tasks;
 using System.Threading;
+using static FFmpeg.AutoGen.ffmpeg;
+using FFmpeg.AutoGen;
 
 namespace TmGui;
 
@@ -31,6 +33,9 @@ public partial class App : Application
     public override async void OnFrameworkInitializationCompleted()
     {
         Thread.Sleep(2000);
+
+        // TODO
+        ffmpeg.RootPath = "/home/zachary/ffmpeg_build/lib/";
 
         /* Setup grpc channel. */
         channel = GrpcChannel.ForAddress("http://localhost:5138");

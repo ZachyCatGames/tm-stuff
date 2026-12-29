@@ -75,7 +75,8 @@ public class H264DecoderProcessor : IStreamProcessor
                 if (res == AVERROR(EAGAIN))
                 {
                     /* TODO */
-                    DebugUtil.DebugBreak();
+                    //DebugUtil.DebugBreak();
+                    await Task.Delay(16);
                 }
                 else if (res != 0)
                 {

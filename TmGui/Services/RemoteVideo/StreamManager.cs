@@ -40,6 +40,9 @@ public class StreamManager
 
         /* Start receiver task. */
         this.receiver.Start(ct);
+
+        /* Start the video processor. */
+        this.videoProcessor.Start(ct);
     }
 
     public async Task ReaderTask()

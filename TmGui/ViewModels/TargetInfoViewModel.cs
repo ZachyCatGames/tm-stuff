@@ -169,6 +169,12 @@ public partial class TargetInfoViewModel : ViewModelBase
     [RelayCommand]
     private async Task Test()
     {
+        if (this.manager is null)
+        {
+            Debug.WriteLine("manager not initialized");
+            return;
+        }
+
         IPEndPoint? ep = null;
         foreach (var h in this.manager.GetPortList())
         {

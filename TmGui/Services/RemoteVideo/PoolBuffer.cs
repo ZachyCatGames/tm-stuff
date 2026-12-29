@@ -18,7 +18,8 @@ public class PoolBuffer
     public byte[]? Buffer { get; private set; }
     public int Length { get; private set; }
 
-    public Span<byte> Span => new Span<byte>(this.Buffer);
+    public Span<byte> Span => new Span<byte>(this.Buffer, 0, this.Length);
+    public ArraySegment<byte> ArraySegment => new ArraySegment<byte>(this.Buffer!, 0, this.Length);
 
     private static PoolBuffer GetInstance()
     {

@@ -34,6 +34,9 @@ public partial class StreamPlayerView : Control
 
         public void Render(ImmediateDrawingContext context)
         {
+            if (this.bmap.ByteCount == 0)
+                return;
+
             var feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
             if (feature is null) return;
 
@@ -44,6 +47,7 @@ public partial class StreamPlayerView : Control
             canvas.DrawBitmap(this.bmap, 0, 0);
 
             // Use full SkiaSharp API
+            /*
             using var paint = new SKPaint
             {
                 IsAntialias = true,
@@ -60,6 +64,7 @@ public partial class StreamPlayerView : Control
             path.LineTo((float)Bounds.Width, (float)Bounds.Height * 0.4f);
 
             canvas.DrawPath(path, paint);
+            */
         }
 
         public bool HitTest(Avalonia.Point p) => Bounds.Contains(p);

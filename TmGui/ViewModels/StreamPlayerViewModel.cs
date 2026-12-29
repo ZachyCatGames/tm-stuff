@@ -37,13 +37,13 @@ public partial class StreamPlayerViewModel : ViewModelBase
 
     private async Task InitializeAsync(IPEndPoint ip, CancellationToken ct)
     {
-        //this.Player = new StreamPlayer(null);
-        //this.manager = await StreamManager.Create(Player.Decoder, ip, ct);
+        this.Player = new StreamPlayer(null);
+        this.manager = await StreamManager.Create(Player.Decoder, ip, ct);
 
         /* Start the manager. */
-        //this.manager.Start(this.cancel.Token);
+        this.manager.Start(this.cancel.Token);
 
-        this.timer = new DispatcherTimer(TimeSpan.FromSeconds(1d / 5), DispatcherPriority.Render, this.OnRedraw);
+        this.timer = new DispatcherTimer(TimeSpan.FromSeconds(1d / 30), DispatcherPriority.Render, this.OnRedraw);
     }
 
     public void SetControl(Control control)
