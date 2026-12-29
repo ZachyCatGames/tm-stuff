@@ -6,6 +6,8 @@ namespace TmLibrary.SocketServer;
 
 public class SocketServerManager : IDisposable
 {
+    private object? parent;
+
     private Thread workThread;
     private Socket selectWakeSocket;
     private bool workThreadInterrupted = false;
@@ -25,8 +27,11 @@ public class SocketServerManager : IDisposable
     
     protected virtual void OnSocketProcessingDone() {}
 
-    public SocketServerManager()
+    public SocketServerManager(object? parent = null)
     {
+        /* Assign parent (this isn't ever used, it's just to make debugging easier). */
+        this.parent = parent;
+
         /* Setup the selecter wake socket. */
         this.SetupSelectWakeSocket();
         

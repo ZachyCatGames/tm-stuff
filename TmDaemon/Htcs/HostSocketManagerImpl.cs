@@ -1115,7 +1115,7 @@ public class HostSocketManagerImpl : IHostSocketManager
     
     public HostSocketManagerImpl()
     {
-        this.manager = new SocketServerManager();
+        this.manager = new SocketServerManager(this);
         this.manager.RegisterSocketsProcessedCallback(this.ProcessedFinishedSets);
         
         /* Register the interrupt event to the wait handle list. */
