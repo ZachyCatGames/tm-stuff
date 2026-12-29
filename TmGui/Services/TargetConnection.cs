@@ -92,6 +92,8 @@ public class TargetConnection : IDisposable, ICommandShell
     public void RegisterPortRemovedHandler(HtcsPortRemovedFunc f) => this.HtcsPortRemovedEvent += f;
     public void UnregisterPortRemovedHandler(HtcsPortRemovedFunc f) => this.HtcsPortRemovedEvent -= f;
 
+    public List<HtcsEndPoint> GetPortList() => this.htcsPorts;
+
     private void StartTimeoutTask()
     {
         if (this.connectTimeoutCts is not null)

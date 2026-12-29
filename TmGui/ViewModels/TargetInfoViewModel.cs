@@ -19,6 +19,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TmGui.Views;
+using Avalonia.Media;
 
 public partial class TargetInfoViewModel : ViewModelBase
 {
@@ -164,11 +165,27 @@ public partial class TargetInfoViewModel : ViewModelBase
         }
     }
 
-    IRetryDialogue? _win;
+    StreamPlayerWindow? _win;
     [RelayCommand]
     private async Task Test()
     {
-        _win = this.msgFactory.CreateRetryBox("Hello World!", async () => Console.WriteLine("Retry"), async () => Console.WriteLine("Cancel"));
+        IPEndPoint? ep = null;
+        foreach (var h in this.manager.GetPortList())
+        {
+            if (h.PortName == "iywys@$remoteVideo")
+            {
+                ep = new IPEndPoint(new IPAddress(h.Ip.ToByteArray()), (int)h.Port);
+                break;
+            }
+        }
+        if (ep == null)
+            return;
+
+        var vm = new StreamPlayerViewModel(ep, default);
+        _win = new StreamPlayerWindow()
+        {
+            DataContext = vm
+        };
         _win.Show();
     }
     
