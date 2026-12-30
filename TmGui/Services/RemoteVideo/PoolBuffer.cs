@@ -39,6 +39,7 @@ public class PoolBuffer
     {
         pool.Return(this.Buffer!);
         this.Length = 0;
+        instances.Add(this);
     }
 
     public static PoolBuffer Create(int length)

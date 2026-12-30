@@ -77,8 +77,12 @@ public class StreamReceiver
                 DebugUtil.DebugBreak();
             }
 
+            Debug.WriteLine("[RemoteVideo] Received");
+
             /* Stash it. */
             await this.receivedPackets.Writer.WriteAsync(packet, this.cancel);
+
+            Debug.WriteLine("[RemoteVideo] Saved");
         }
     }
 }
