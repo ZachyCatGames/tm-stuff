@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Test.Htcs;
 using Test.Packets;
 
@@ -22,6 +23,7 @@ public class HostHtcsService : ServiceBase
 #if HTCS_TASK_DEBUG
         //Console.WriteLine("packet get");
         //pkt.Print();
+        //Debug.WriteLine($"[htcs] packet: task_id={pkt.taskId}, type={pkt.taskType}, size={pkt.dataSize}");
 #endif
         switch ((TaskType)pkt.taskType)
         {

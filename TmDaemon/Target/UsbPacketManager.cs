@@ -10,16 +10,15 @@ namespace Test.Target;
 
 public class UsbPacketManager : IPacketManager
 {
-    private Thread sendThread;
-    private Thread recvThread;
+    private Task sendTask;
+    private Task recvTask;
 
     private readonly UsbTargetProvider parent;
     
     private readonly ServiceManager serviceManager;
 
     private UsbInterface? usbIf;
-
-    private CancellationTokenSource threadCts = new();
+    private CancellationTokenSource usbCts = new();
 
     private const int     abruptThreadCount = 2;
     private int           curAbruptThreadCount = 0;
@@ -49,7 +48,7 @@ public class UsbPacketManager : IPacketManager
         this.SerialNumber = serialNumber;
         
         /* Start the send and receive threads. */
-        this.StartWorkThreads();
+        this.StartTasks();
     }
 
     public void Dispose()
@@ -86,7 +85,7 @@ public class UsbPacketManager : IPacketManager
         this.usbIf = new UsbInterface(dev);
         
         /* Start the work threads. */
-        this.StartWorkThreads();
+        this.StartTasks();
         
         /* Clear suspended flag. */
         this.isSuspended = false;
@@ -97,20 +96,18 @@ public class UsbPacketManager : IPacketManager
         Console.WriteLine("[usb] resumed");
     }
 
-    private void StartWorkThreads()
+    private void StartTasks()
     {
         /* Create a new cancelation token. */
-        this.threadCts = new();
+        this.usbCts = new();
         this.cancelSem = new(0);
         this.cancelForAbrupt = false;
         
         /* Start 'em. */
-        this.sendThread = new Thread(SendThread);
-        this.recvThread = new Thread(RecvThread);
-        this.sendThread.Start();
-        Console.WriteLine("[usb] Started USB send thread");
-        this.recvThread.Start();
-        Console.WriteLine("[usb] Started USB recv thread");
+        this.sendTask = this.SendThread(this.usbCts.Token);
+        Console.WriteLine("[usb] Started USB send task");
+        this.recvTask = this.RecvThread(this.usbCts.Token);
+        Console.WriteLine("[usb] Started USB recv task");
     }
 
     private void OnAbruptClose()
@@ -124,7 +121,7 @@ public class UsbPacketManager : IPacketManager
         if (count == 1)
         {
             cancelForAbrupt = true;
-            threadCts.Cancel();
+            usbCts.Cancel();
         }
 
         /* Peform cleanup on the last thread. */
@@ -144,46 +141,49 @@ public class UsbPacketManager : IPacketManager
             this.parent.NotifyAbruptClose(this);
     }
     
-    private Error RecvPacket(ref Packets.Packet pkt)
+    private async Task<Error> RecvPacketAsync(Packet pkt, CancellationToken ct)
     {
         /* Receive the packet. */
         Debug.Assert(this.usbIf != null);
-        return this.usbIf.Read(pkt.GetBuffer(), 0, Packets.Packet.PacketMaxSize, out int sizeRead);
+        var (err, sz) = await this.usbIf.ReadWaitAsync(pkt.GetBuffer(), 0, Packets.Packet.PacketMaxSize, ct);
+
+        return err;
     }
 
-    private Error SendPacketImpl(Packets.Packet pkt)
+    private async Task<Error> SendPacketImplAsync(Packet pkt, CancellationToken ct)
     {
         /* First, send the header. */
         Debug.Assert(this.usbIf != null);
         byte[] buf = pkt.GetBuffer();
-        Error err  = this.usbIf.Write(buf, 0, Packets.Packet.HeaderSize, out int hdrSize);
+        var (err, sz)  = await this.usbIf.WriteWaitAsync(buf, 0, Packets.Packet.HeaderSize, ct);
         if (err != Error.Success)
             return err;
         //Console.WriteLine("sendidx = {0}, {1} bytes", j++, pkt.dataSize);
 
         /* Then the data. */
         //Console.WriteLine(pkt.GetDataSize());
-        return this.usbIf.Write(buf, Packets.Packet.HeaderSize, pkt.dataSize, out int dataSize);
+        (err, sz) = await this.usbIf.WriteWaitAsync(buf, Packets.Packet.HeaderSize, pkt.dataSize, ct);
+
+        return err;
     }
 
     private void StopThreads()
     {
         /* Cancel current transfers. */
         Debug.Assert(this.usbIf != null);
-        this.threadCts.CancelAsync();
-        this.usbIf.Cancel();
+        this.usbCts.Cancel();
         
         /* Wait for both threads to exit. */
         this.cancelSem.Wait();
         this.cancelSem.Wait();
         
         /* Join them. */
-        this.recvThread.Join();
-        this.sendThread.Join();
+        this.recvTask.Wait();
+        this.sendTask.Wait();
     }
     
     int j =0;
-    void SendThread()
+    private async Task SendThread(CancellationToken ct)
     {
         while (true)
         {
@@ -191,7 +191,7 @@ public class UsbPacketManager : IPacketManager
             Packets.Packet pkt;
             try
             {
-                pkt = this.serviceManager.PopSendPacketAsync(threadCts.Token).Result;
+                pkt = await this.serviceManager.PopSendPacketAsync(usbCts.Token);
             }
             catch(AggregateException)
             {
@@ -206,8 +206,8 @@ public class UsbPacketManager : IPacketManager
             //pkt.Print();
 
             /* Send it. */
-            Error err = SendPacketImpl(pkt);
-            if (this.threadCts.Token.IsCancellationRequested)
+            Error err = await SendPacketImplAsync(pkt, ct);
+            if (this.usbCts.Token.IsCancellationRequested)
             {
                 Debug.WriteLine(LogPrefix + "send thread cancelled");
                 this.cancelSem.Release();
@@ -229,16 +229,18 @@ public class UsbPacketManager : IPacketManager
     }
 
     int i = 0;
-    void RecvThread()
+    private async Task RecvThread(CancellationToken ct)
     {
         while (true)
         {
             /* Allocate a recv packet. */
-            Packets.Packet pkt = this.serviceManager.AllocRecvPacket();
+            Packets.Packet pkt = await this.serviceManager.AllocRecvPacketAsync();
 
             /* Wait for a message. */
-            Error err = this.RecvPacket(ref pkt);
-            if (this.threadCts.Token.IsCancellationRequested)
+            Error err = await this.RecvPacketAsync(pkt, ct);
+            pkt.ParseHeader();
+            //Debug.WriteLine($"[usbmgr] packet: err={err}, task_id={pkt.taskId}, type={pkt.taskType}, size={pkt.dataSize}");
+            if (ct.IsCancellationRequested)
             {
                 Debug.WriteLine(LogPrefix + "recv thread cancelled");
                 this.cancelSem.Release();
@@ -255,9 +257,9 @@ public class UsbPacketManager : IPacketManager
             }
 
             /* Send it to the ServiceManager. */
-            Console.WriteLine("Recv {0}", i);
+            //Console.WriteLine("Recv {0}", i);
             //File.Open(String.Format("recv_{0}", i++), FileMode.Create).Write(pkt.GetBuffer());
-            this.serviceManager.OnRecvPacket(pkt);
+            await this.serviceManager.OnRecvPacketAsync(pkt);
         }
     }
 }

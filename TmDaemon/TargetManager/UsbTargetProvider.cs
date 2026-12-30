@@ -329,6 +329,8 @@ public class UsbTargetProvider : ITargetProvider
         this.hotplugCts.Dispose();
         this.hotplugCts = null;
         this.hotplugMonitor = null;
+
+        Debug.WriteLine(LogPrefix + "stopped hotplug");
     }
     
     private void HotplugCallback(object? sender, DeviceEventArgs e)

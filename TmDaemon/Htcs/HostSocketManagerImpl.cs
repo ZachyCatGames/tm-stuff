@@ -598,6 +598,8 @@ public class HostSocketManagerImpl : IHostSocketManager
 
         public override async Task<int> SendAsync(ArraySegment<byte> buffer, MessageFlag flags, CancellationToken token)
         {
+            Debug.WriteLine($"[HostSockMgr] Send: size={buffer.Count}, flags={flags}");
+
             try
             {
                 return await this.SendAsyncImpl(buffer, flags, token);

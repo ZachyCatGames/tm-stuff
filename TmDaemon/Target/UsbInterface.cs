@@ -10,9 +10,6 @@ public class UsbInterface : IDisposable
     private readonly UsbDevice         device;
     private readonly UsbEndpointWriter writer;
     private readonly UsbEndpointReader reader;
-    
-    private bool canceled;
-    private Lock mutex;
 
     public LocationId UsbLocationId => device.LocationId;
     
@@ -29,8 +26,6 @@ public class UsbInterface : IDisposable
         this.reader = device.OpenEndpointReader(ReadEndpointID.Ep01);
 
         this.Timeout  = 1000;
-        this.canceled = false;
-        this.mutex    = new Lock();
     }
     
     public UsbInterface(UsbDevice dev, int timeout, bool timeoutLoop)
@@ -38,14 +33,13 @@ public class UsbInterface : IDisposable
         this.device = dev;
         this.device.Open();
         
+        this.device.SetConfiguration(1);
         this.device.ClaimInterface(this.device.Configs[0].Interfaces[0].Number);
 
         this.writer = device.OpenEndpointWriter(WriteEndpointID.Ep01);
         this.reader = device.OpenEndpointReader(ReadEndpointID.Ep01);
 
         this.Timeout  = timeout;
-        this.canceled = timeoutLoop;
-        this.mutex    = new Lock();
     }
 
     public void Dispose()
@@ -56,50 +50,33 @@ public class UsbInterface : IDisposable
 
     public void SetTimeout(int Timeout) => this.Timeout = Timeout;
 
-    public void Cancel()
+    public Task<(Error, int)> ReadAsync(byte[] buf, int offs, int size) => this.reader.ReadAsync(buf, offs, size, Timeout);
+
+    public async Task<(Error, int)> ReadWaitAsync(byte[] buf, int offs, int size, CancellationToken ct)
     {
-        this.canceled = true;
+        Error err = Error.Timeout;
+        int count = -1;
+        while (!ct.IsCancellationRequested && err == Error.Timeout)
+            (err, count) = await this.reader.ReadAsync(buf, offs, size, 500);
+
+        if (ct.IsCancellationRequested)
+            throw new OperationCanceledException();
+
+        return (err, count);
     }
 
-    public Error Read(byte[] buf, out int readSize) => this.Read(buf, 0, buf.Length, out readSize);
+    public Task<(Error, int)> WriteAsync(byte[] buf, int offs, int size) => this.writer.WriteAsync(buf, offs, size, Timeout);
 
-    public Error Read(byte[] buf, int offs, int size, out int readSize)
+    public async Task<(Error, int)> WriteWaitAsync(byte[] buf, int offs, int size, CancellationToken ct)
     {
-        while (true)
-        {
-            Error result = this.reader.Read(buf, offs, size, Timeout, out readSize);
-            if (result != Error.Timeout)
-            {
-                return result;
-            }
-            
-            if (this.canceled)
-            {
-                return result; 
-            }
-        }
-    }
+        Error err = Error.Timeout;
+        int count = -1;
+        while (!ct.IsCancellationRequested && err == Error.Timeout)
+            (err, count) = await this.writer.WriteAsync(buf, offs, size, 500);
 
-    public async Task<(Error, int)> ReadAsync(byte[] buf, int offs, int size) => await this.reader.ReadAsync(buf, offs, size, Timeout);
-    
-    public Error Write(byte[] buf, out int writeSize) => this.Write(buf, 0, buf.Length, out writeSize);
-    
-    public Error Write(byte[] buf, int offs, int size, out int writeSize)
-    {
-        while (true)
-        {
-            Error result = this.writer.Write(buf, offs, size, Timeout, out writeSize);
-            if (result != Error.Timeout)
-            {
-                return result;
-            }
-            
-            if (this.canceled)
-            {
-                return result; 
-            }
-        }
-    }
+        if (ct.IsCancellationRequested)
+            throw new OperationCanceledException();
 
-    public async Task<(Error, int)> WriteAsync(byte[] buf, int offs, int size) => await this.writer.WriteAsync(buf, offs, size, Timeout);
+        return (err, count);
+    }
 }
