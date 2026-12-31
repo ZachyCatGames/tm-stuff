@@ -150,10 +150,10 @@ public class ServiceManager : IDisposable
 
     public async Task<Packet> AllocRecvPacketAsync()
     {
-        Debug.WriteLine("[srvc] recv pkt" + this.freePacketsForRecv.Count);
+        Console.Error.WriteLine("[srvc] recv pkt" + this.freePacketsForRecv.Count);
         Packet pkt = await this.freePacketsForRecv.TakeAsync();
         pkt.Reset();
-        Debug.WriteLine("[srvc] alloc recv done");
+        Console.Error.WriteLine("[srvc] alloc recv done");
         return pkt;
     }
 
@@ -196,9 +196,9 @@ public class ServiceManager : IDisposable
     public bool OnRecvPacket(Packet pkt) => this.cmdQueue.Writer.TryWrite(new WorkerCmd(CmdType.NewPacket, pkt));
     public async Task OnRecvPacketAsync(Packet pkt)
     {
-        Debug.WriteLine("[srvc] cmd queue" + this.cmdQueue.Reader.Count);
+        Console.Error.WriteLine("[srvc] cmd queue" + this.cmdQueue.Reader.Count);
         await this.cmdQueue.Writer.WriteAsync(new WorkerCmd(CmdType.NewPacket, pkt));
-        Debug.WriteLine("[srvc] on recv done");
+        Console.Error.WriteLine("[srvc] on recv done");
     }
 
     public async Task<Packet> PopSendPacketAsync(CancellationToken ct) => await this.sendQueue.Reader.ReadAsync(ct);

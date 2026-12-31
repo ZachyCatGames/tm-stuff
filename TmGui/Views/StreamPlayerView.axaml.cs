@@ -117,7 +117,7 @@ public partial class StreamPlayerView : Control
         var f = vm.Player.DecodeFrame();
         if (f.Linesize > 0)
         {
-            var imageInfo = new SKImageInfo(StreamInfo.VideoWidth, StreamInfo.VideoHeight);
+            var imageInfo = new SKImageInfo(StreamInfo.VideoWidth, StreamInfo.VideoHeight, SKColorType.Rgba8888);
             this.bitmap.InstallPixels(imageInfo, f.Pixels, f.Linesize);
         }
         //this.bitmap = this.bitmap == this.bitmap2 ? this.bitmap1 : this.bitmap2;

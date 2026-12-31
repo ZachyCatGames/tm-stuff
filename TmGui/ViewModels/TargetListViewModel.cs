@@ -72,6 +72,9 @@ public partial class TargetListViewModel : ViewModelBase
             Targets.Add(targ);
             targetMap.Add(info.SerialNumber, targ);
         }
+
+        //if (type == TargetEventType.Connected)
+        //    this.manager.Test();
     }
 
     private void TargetDiscoveredEventHandler(TargetInfo info)

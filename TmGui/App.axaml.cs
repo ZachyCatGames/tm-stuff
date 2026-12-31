@@ -38,7 +38,7 @@ public partial class App : Application
         ffmpeg.RootPath = "/home/zachary/ffmpeg_build/lib/";
 
         /* Setup grpc channel. */
-        channel = GrpcChannel.ForAddress("http://localhost:5138");
+        channel = GrpcChannel.ForAddress("http://localhost:5138"); // 5138
         
         /* Setup static vars for proxy objects. */
         TargetManagerProxy.Initialize(channel);

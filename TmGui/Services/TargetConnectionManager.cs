@@ -80,6 +80,17 @@ public class TargetConnectionManager : IDisposable
         this.connections.ForEach(x => x.Dispose());
     }
 
+    public void Test()
+    {
+        /* Cancel the target discovery task. */
+        this.targetDiscoveryCts.Cancel();
+
+        /* Cancel the target event task. */
+        this.targetEventCts.Cancel();
+
+        this.implContext.Dispose();
+    }
+
     public void RegisterTargetEventHandler(TargetEventFunc f)
     {
         foreach (var conn in this.connections)

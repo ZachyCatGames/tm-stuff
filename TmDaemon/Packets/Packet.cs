@@ -10,6 +10,7 @@ public class Packet
     public const int HeaderSize    = 0x20;
     public const int DataMaxSize   = 0xE000;
     public const int PacketMaxSize = HeaderSize + DataMaxSize;
+    public const int ActualBufferSize = 0xE800;
 
     private readonly PacketQueue? sourceQueue;
 
@@ -30,7 +31,7 @@ public class Packet
     public Packet(PacketQueue srcQ)
     {
         this.sourceQueue  = srcQ;
-        this.buffer       = new byte[PacketMaxSize];
+        this.buffer       = new byte[ActualBufferSize];
         this.headerBuffer = new ArraySegment<byte>(buffer, 0, HeaderSize);
         this.dataBuffer   = new ArraySegment<byte>(buffer, HeaderSize, DataMaxSize);
         this.bufferPos    = HeaderSize;
@@ -39,7 +40,7 @@ public class Packet
     public Packet()
     {
         this.sourceQueue = null;
-        this.buffer       = new byte[PacketMaxSize];
+        this.buffer       = new byte[ActualBufferSize];
         this.headerBuffer = new ArraySegment<byte>(buffer, 0, HeaderSize);
         this.dataBuffer   = new ArraySegment<byte>(buffer, HeaderSize, DataMaxSize);
         this.bufferPos    = HeaderSize;

@@ -57,7 +57,7 @@ public class UsbInterface : IDisposable
         Error err = Error.Timeout;
         int count = -1;
         while (!ct.IsCancellationRequested && err == Error.Timeout)
-            (err, count) = await this.reader.ReadAsync(buf, offs, size, 500);
+            (err, count) = await this.reader.ReadAsync(buf, offs, size, 0);
 
         if (ct.IsCancellationRequested)
             throw new OperationCanceledException();
@@ -72,7 +72,7 @@ public class UsbInterface : IDisposable
         Error err = Error.Timeout;
         int count = -1;
         while (!ct.IsCancellationRequested && err == Error.Timeout)
-            (err, count) = await this.writer.WriteAsync(buf, offs, size, 500);
+            (err, count) = await this.writer.WriteAsync(buf, offs, size, 0);
 
         if (ct.IsCancellationRequested)
             throw new OperationCanceledException();

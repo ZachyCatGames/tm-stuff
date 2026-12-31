@@ -148,6 +148,7 @@ public class UsbTargetProvider : ITargetProvider
         
         /* Setup USB Context */
         this.context = new UsbContext();
+        this.context.SetDebugLevel(LibUsbDotNet.LogLevel.Debug);
     }
 
     public void Dispose()
@@ -379,8 +380,6 @@ public class UsbTargetProvider : ITargetProvider
         if (dev.ProductId == SdkProductId || dev.VendorId == SdkVendorId)
         {
             Debug.WriteLine(LogPrefix + "device is a target");
-
-            dev.Open();
 
             bool reconnect = false;
             Target.Target? target;

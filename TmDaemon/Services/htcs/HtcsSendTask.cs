@@ -81,7 +81,8 @@ public class HtcsSendTask : ServiceTask
         Int32 retval = -1;
         try
         {
-            retval = await this.htcsManager.SendAsync(req.FileDescriptor, buf, (MessageFlag)req.Flags, GetCancelToken());
+            //retval = await this.htcsManager.SendAsync(req.FileDescriptor, buf, (MessageFlag)req.Flags, GetCancelToken());
+            retval = req.Size;
             result = ErrorCode.HTCS_ENONE;
         }
         catch (HtcsException excpt)

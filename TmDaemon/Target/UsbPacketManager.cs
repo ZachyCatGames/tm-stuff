@@ -145,7 +145,7 @@ public class UsbPacketManager : IPacketManager
     {
         /* Receive the packet. */
         Debug.Assert(this.usbIf != null);
-        var (err, sz) = await this.usbIf.ReadWaitAsync(pkt.GetBuffer(), 0, Packets.Packet.PacketMaxSize, ct);
+        var (err, sz) = await this.usbIf.ReadWaitAsync(pkt.GetBuffer(), 0, Packets.Packet.ActualBufferSize, ct);
 
         return err;
     }
@@ -228,6 +228,12 @@ public class UsbPacketManager : IPacketManager
         }
     }
 
+    private unsafe void PrintUnsafe(Packet pkt)
+    {
+            fixed (byte* b = &pkt.GetBuffer()[0])
+                Console.Error.WriteLine($"pkt addr: " + (IntPtr)b);
+    }
+
     int i = 0;
     private async Task RecvThread(CancellationToken ct)
     {
@@ -235,11 +241,12 @@ public class UsbPacketManager : IPacketManager
         {
             /* Allocate a recv packet. */
             Packets.Packet pkt = await this.serviceManager.AllocRecvPacketAsync();
+            //PrintUnsafe(pkt);
 
             /* Wait for a message. */
             Error err = await this.RecvPacketAsync(pkt, ct);
             pkt.ParseHeader();
-            //Debug.WriteLine($"[usbmgr] packet: err={err}, task_id={pkt.taskId}, type={pkt.taskType}, size={pkt.dataSize}");
+            Debug.WriteLine($"[usbmgr] packet: err={err}, task_id={pkt.taskId}, type={pkt.taskType}, size={pkt.dataSize}");
             if (ct.IsCancellationRequested)
             {
                 Debug.WriteLine(LogPrefix + "recv thread cancelled");
